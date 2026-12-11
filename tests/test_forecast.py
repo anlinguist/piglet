@@ -121,7 +121,7 @@ def test_one_paycheck_whose_bank_name_changed_counts_once(home):
     assert incomes[:2] == [("2026-10-15", "Writer Inc Payroll"), ("2026-10-30", "Writer Inc Payroll")]
 
 
-def test_what_people_tell_piglet_changes_the_forecast(home):
+def test_what_people_tell_piglet_changes_the_forecast(home, frozen_today):
     """expected.py: a paycheck's new amount over a stretch, and money on a day, proposed by Piglet and
     accepted by a member; private ones stay with their person."""
     from piglet import expected, proposals

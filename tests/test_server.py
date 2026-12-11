@@ -325,19 +325,19 @@ def test_members_sort_purchases_they_can_see(env):
     call(env, sam.id, "PATCH", f"{sp(env)}/transactions/{joint_txn}", {"budget_excluded": False})
     cats = {c["name"]: c for c in call(env, sam.id, "GET", sp(env) + "/categories").json()["categories"]}
     assert [p["name"] for p in cats["Groceries"]["piggy_banks"]] == ["Family", "Sam's"]
-    [p] = call(env, sam.id, "GET", sp(env) + "/piggy-banks/to-sort").json()["purchases"]
+    [p] = call(env, sam.id, "GET", sp(env) + "/piggy-banks/to-sort?month=2026-10").json()["purchases"]
     assert p["id"] == joint_txn and [o["id"] for o in p["options"]] == [family, mine]
     entry = conversation.add_log_entry(env.db, Audience(env.sid), kind="alert", label="sort_purchase",
                                        author_kind="system", text="Which piggy bank?",
                                        payload={"sort": {"transaction_id": joint_txn, "options": p["options"]}})
     assert call(env, sam.id, "PATCH", f"{sp(env)}/transactions/{joint_txn}", {"piggy_bank_id": mine}).status_code == 200
-    assert call(env, sam.id, "GET", sp(env) + "/piggy-banks/to-sort").json()["purchases"] == []
+    assert call(env, sam.id, "GET", sp(env) + "/piggy-banks/to-sort?month=2026-10").json()["purchases"] == []
     answer = json.loads(env.db.execute("SELECT payload_json FROM log_entries WHERE id = ?", (entry,)).fetchone()[0])
     assert answer["sort"]["answer"] == {"piggy_bank_id": mine, "name": "Sam's", "by": "Sam"}
     assert call(env, sam.id, "PATCH", f"{sp(env)}/transactions/{card_txn}", {"piggy_bank_id": mine}).status_code == 404
     # Picking a category again lets the category decide: Groceries is shared, so it's back to sort.
     call(env, sam.id, "PATCH", f"{sp(env)}/transactions/{joint_txn}", {"category_id": groceries})
-    assert [p["id"] for p in call(env, sam.id, "GET", sp(env) + "/piggy-banks/to-sort").json()["purchases"]] == [joint_txn]
+    assert [p["id"] for p in call(env, sam.id, "GET", sp(env) + "/piggy-banks/to-sort?month=2026-10").json()["purchases"]] == [joint_txn]
 
 
 def test_checking_a_bank_now_always_syncs_and_asks_the_bank_once_an_hour(env):

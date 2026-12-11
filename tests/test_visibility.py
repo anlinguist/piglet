@@ -294,7 +294,10 @@ def test_duplicate_link_check_never_confirms_someone_elses_private_account(linke
 # A demo (demo.py) has a pretend partner, Jordan, with a private card. The visitor must never see
 # it, two people's demos never see each other, and Jordan can never sign in.
 
-JORDAN_ONLY = ("Silver Thread Jewelers", "Daily Grind Coffee", "Yoga Loft", "Juniper Rewards", "Juniper Card", "5519")
+# The card's mask is matched as a mask (a JSON string, or after "••" in text, raw or JSON-escaped):
+# the demo's seeded amounts can include -5519 cents, which isn't the card.
+JORDAN_ONLY = ("Silver Thread Jewelers", "Daily Grind Coffee", "Yoga Loft", "Juniper Rewards", "Juniper Card",
+               '"5519"', r"\u20225519", "•5519")
 READ_ARGS = {
     "accounts": {}, "categories": {}, "investments": {}, "debts": {}, "net_worth": {}, "automations": {},
     "transactions": {"query": None, "date_from": "2000-01-01", "date_to": "2100-01-01", "category_id": None,

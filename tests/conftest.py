@@ -116,8 +116,8 @@ class FakeBackend:
         step = self.script.pop(0)
         if isinstance(step, Exception):
             raise step
-        if on_usage is not None:  # like the API's message_start: input counted before any output
-            on_usage(_types.SimpleNamespace(input_tokens=100, output_tokens=0))
+        if on_usage is not None:  # the API's message_start: input, and output only 1 until the end
+            on_usage(_types.SimpleNamespace(input_tokens=100, output_tokens=1))
         for b in step:
             if b.type == "text":
                 await on_text(b.text)

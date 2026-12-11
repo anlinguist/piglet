@@ -124,7 +124,10 @@ def test_model_failure_and_budget(home):
 
 
 class Stalls(FakeBackend):
-    """The scripted calls, then one still streaming (500 in, 7 out so far) when the turn is cancelled."""
+    """The scripted calls, then one still streaming when the turn is cancelled: it has sent
+    message_start (500 in, 1 out) and text, but no message_delta yet."""
+
+    max_tokens = 16_000
 
     def __init__(self, *script):
         super().__init__(*script)
@@ -133,7 +136,8 @@ class Stalls(FakeBackend):
     async def turn(self, *, on_usage=None, **kw):
         if self.script:
             return await super().turn(on_usage=on_usage, **kw)
-        on_usage(types.SimpleNamespace(input_tokens=500, output_tokens=7))
+        on_usage(types.SimpleNamespace(input_tokens=500, output_tokens=1))
+        await kw["on_text"]("Looking at groceries")
         self.stalled.set()
         await asyncio.sleep(3600)
 
@@ -145,7 +149,8 @@ def _used(home, user):
 
 def test_a_cancelled_turn_still_counts_its_tokens(home):
     """Cancelling part way (the app's stop button, ChatRunner.cancel) counts the finished model
-    calls and what the one in flight had used, so the daily budget sees every turn."""
+    calls, and the one in flight at its input plus all of max_tokens (its output isn't known yet),
+    so the daily budget sees every turn."""
     t = cv.create_thread(home.db, home.sid, home.alex.id, shared=False)
     cv.add_message(home.db, t, author_kind="user", author_user_id=home.alex.id, text="Groceries?")
     backend = Stalls([block_tool("spending", {"date_from": "2026-10-01", "date_to": "2026-10-31",
@@ -162,10 +167,11 @@ def test_a_cancelled_turn_still_counts_its_tokens(home):
             turn._task.cancel()
         await runner.wait_idle()
     asyncio.run(flow(False))
-    assert _used(home, home.alex) == 120 + 507
+    in_flight = 500 + 16_000
+    assert _used(home, home.alex) == 120 + in_flight
     backend.script = []
     asyncio.run(flow(True))
-    assert _used(home, home.alex) == 120 + 507 + 507
+    assert _used(home, home.alex) == 120 + 2 * in_flight
     assert home.db.execute("SELECT count(*) FROM messages WHERE author_kind = 'piglet'").fetchone()[0] == 0
 
 
@@ -175,10 +181,24 @@ def test_a_failed_model_call_counts_what_it_used(home):
 
     class Fails(FakeBackend):
         async def turn(self, *, on_usage=None, **kw):
-            on_usage(types.SimpleNamespace(input_tokens=300, output_tokens=0))
+            on_usage(types.SimpleNamespace(input_tokens=300, output_tokens=1))
             raise RuntimeError("connection reset")
-    _, events = run(Agent(home.path, Fails(), clock=lambda: NOW), TurnRequest(t["id"], home.alex.id, None))
-    assert events[-1]["response"]["status"] == "error" and _used(home, home.alex) == 300
+    fails = Fails()
+    fails.max_tokens = 1_000
+    _, events = run(Agent(home.path, fails, clock=lambda: NOW), TurnRequest(t["id"], home.alex.id, None))
+    assert events[-1]["response"]["status"] == "error" and _used(home, home.alex) == 1_300
+
+
+def test_a_failed_usage_write_never_replaces_the_turns_outcome(home, monkeypatch):
+    t = cv.create_thread(home.db, home.sid, home.alex.id, shared=False)
+    cv.add_message(home.db, t, author_kind="user", author_user_id=home.alex.id, text="hi")
+    agent = Agent(home.path, FakeBackend([block_text("Hello")]), clock=lambda: NOW)
+
+    def broken(*a):
+        raise RuntimeError("database is locked")
+    monkeypatch.setattr(agent, "_record_usage", broken)
+    out, events = run(agent, TurnRequest(t["id"], home.alex.id, None))
+    assert out["status"] == "done" and events[-1]["response"]["message"] == "Hello"
 
 
 def test_echo_content_drops_declined_attempt():

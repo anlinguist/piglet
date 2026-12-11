@@ -273,6 +273,8 @@ def build_chat_routes(svc: Any, db_open: Callable[[], sqlite3.Connection],
             raise ValueError("title and text must be strings")
         if text is not None and len(text) > conversation.MESSAGE_MAX:
             raise ValueError(f"messages are limited to {conversation.MESSAGE_MAX} characters")
+        if too_fast(w.user_id):  # a new conversation counts like a message
+            raise ApiError(429, "You're sending messages very quickly. Try again in a minute.")
 
         def run(db: sqlite3.Connection) -> tuple[dict[str, Any], dict[str, Any] | None, dict[str, Any] | None]:
             with transaction(db):  # a refused file leaves no thread behind

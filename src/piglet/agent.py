@@ -18,7 +18,8 @@ Demo spaces (demo.py) run on ``demo_backend`` (``DEMO_AGENT_MODEL``) when one is
 same tools, scopes and daily token budget.
 
 Budget: the requester's tokens go into ``usage_daily`` however the turn ends (done, error, or
-cancelled part way, counting what the model call in flight had used so far), and the reply
+cancelled part way: a model call still streaming is charged its input and its full
+``max_tokens`` of output, since the API reports output only at the end), and the reply
 classifier's calls count there too (``Agent.over_budget``, ``Agent.count_tokens``).
 
 History: a thread's messages are its context. Earlier Piglet messages go back as
@@ -192,13 +193,13 @@ class AnthropicBackend:
         self._client = client
         self.model = model
         self._effort = effort
-        self._max_tokens = max_tokens
+        self.max_tokens = max_tokens
 
     async def turn(self, *, system: str, tools: list[dict[str, Any]], messages: list[dict[str, Any]],
                    on_text: Callable[[str], Awaitable[None]],
                    on_usage: Callable[[Any], None] | None = None) -> ModelResult:
         kwargs: dict[str, Any] = dict(
-            model=self.model, max_tokens=self._max_tokens,
+            model=self.model, max_tokens=self.max_tokens,
             system=[{"type": "text", "text": system, "cache_control": {"type": "ephemeral"}}],
             tools=tools, messages=messages, output_config={"effort": self._effort},
             cache_control={"type": "ephemeral"},
@@ -212,8 +213,8 @@ class AnthropicBackend:
             async for event in stream:
                 if event.type == "text":
                     await on_text(event.text)
-                elif on_usage is not None and event.type in ("message_start", "message_delta"):
-                    on_usage(stream.current_message_snapshot.usage)  # so far, in case the turn is cancelled
+                elif on_usage is not None and event.type == "message_start":
+                    on_usage(stream.current_message_snapshot.usage)  # the input, in case the turn is cancelled
             return await stream.get_final_message()
 
 
@@ -273,7 +274,7 @@ class _TurnState:
     tokens_in: int = 0
     tokens_out: int = 0
     cache_read: int = 0
-    in_flight: int = 0  # tokens the model call still streaming has used so far
+    in_flight: int = 0  # what the model call still streaming is charged if the turn ends now
     tools_used: list[str] = field(default_factory=list)
     proposals: list[str] = field(default_factory=list)
 
@@ -319,7 +320,7 @@ class _FileResult:
 
 async def _finish_despite_cancel(coro: Awaitable[Any]) -> None:
     """Await ``coro`` to the end even if this task is cancelled meanwhile; the cancel is then
-    raised once it's done."""
+    raised once it's done. Its own error is logged, never raised over the turn's outcome."""
     task = asyncio.ensure_future(coro)
     cancelled = False
     while not task.done():
@@ -327,7 +328,10 @@ async def _finish_despite_cancel(coro: Awaitable[Any]) -> None:
             await asyncio.shield(task)
         except asyncio.CancelledError:
             cancelled = True
-    task.result()
+        except Exception:
+            pass  # logged below
+    if not task.cancelled() and task.exception() is not None:
+        log_event(logger, logging.ERROR, "agent_usage_write_error", exc=type(task.exception()).__name__)
     if cancelled:
         raise asyncio.CancelledError
 
@@ -604,8 +608,9 @@ class Agent:
                 emit({"type": "text-delta", "text": t})
 
             def on_usage(usage: Any) -> None:
+                # Output is reported only when the call ends, so until then assume all of it.
                 tin, tout, _ = usage_tokens(usage)
-                st.in_flight = tin + tout
+                st.in_flight = tin + max(tout, int(getattr(backend, "max_tokens", 0) or 0))
 
             try:
                 resp = await backend.turn(system=SYSTEM_PROMPT,

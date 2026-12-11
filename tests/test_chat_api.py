@@ -145,9 +145,10 @@ def test_posting_is_rate_limited_per_person(api):
             codes = [(await s.post(f"{api.sp}/threads/{tid}/messages", json={"text": f"n{i}"})).status_code
                      for i in range(MESSAGES_PER_MINUTE + 1)]
             other = (await a.post(f"{api.sp}/threads/{tid}/messages", json={"text": "me too"})).status_code
-            return codes, other
-    codes, other = go(flow)
-    assert codes == [200] * MESSAGES_PER_MINUTE + [429] and other == 200
+            new = (await s.post(f"{api.sp}/threads", json={"shared": True, "text": "hey"})).status_code
+            return codes, other, new
+    codes, other, new = go(flow)
+    assert codes == [200] * MESSAGES_PER_MINUTE + [429] and other == 200 and new == 429
     assert api.classifier.calls == MESSAGES_PER_MINUTE + 1  # the refused one wasn't classified or saved
     n = api.db.execute("SELECT count(*) FROM messages WHERE author_user_id = ?", (api.sam.id,)).fetchone()[0]
     assert n == MESSAGES_PER_MINUTE

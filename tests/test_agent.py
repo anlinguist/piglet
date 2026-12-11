@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import types
 
 import anyio
@@ -7,6 +8,7 @@ import anyio
 from piglet import conversation as cv
 from piglet.agent import Agent, TurnRequest, echo_content
 from piglet.categories import ids_by_key
+from piglet.chat import ChatRunner, Hub
 from piglet.scope import Audience
 
 from .conftest import FakeBackend, block_text, block_tool
@@ -119,6 +121,64 @@ def test_model_failure_and_budget(home):
     _, events = run(Agent(home.path, backend, daily_token_budget=0, clock=lambda: NOW),
                     TurnRequest(t["id"], home.alex.id, None))
     assert backend.calls == [] and "limit" in events[-1]["response"]["message"]
+
+
+class Stalls(FakeBackend):
+    """The scripted calls, then one still streaming (500 in, 7 out so far) when the turn is cancelled."""
+
+    def __init__(self, *script):
+        super().__init__(*script)
+        self.stalled = None
+
+    async def turn(self, *, on_usage=None, **kw):
+        if self.script:
+            return await super().turn(on_usage=on_usage, **kw)
+        on_usage(types.SimpleNamespace(input_tokens=500, output_tokens=7))
+        self.stalled.set()
+        await asyncio.sleep(3600)
+
+
+def _used(home, user):
+    row = home.db.execute("SELECT tokens FROM usage_daily WHERE user_id = ?", (user.id,)).fetchone()
+    return row[0] if row else 0
+
+
+def test_a_cancelled_turn_still_counts_its_tokens(home):
+    """Cancelling part way (the app's stop button, ChatRunner.cancel) counts the finished model
+    calls and what the one in flight had used, so the daily budget sees every turn."""
+    t = cv.create_thread(home.db, home.sid, home.alex.id, shared=False)
+    cv.add_message(home.db, t, author_kind="user", author_user_id=home.alex.id, text="Groceries?")
+    backend = Stalls([block_tool("spending", {"date_from": "2026-10-01", "date_to": "2026-10-31",
+                                              "group_by": "category"})])
+
+    async def flow(twice):
+        runner = ChatRunner(Agent(home.path, backend, clock=lambda: NOW), Hub())
+        backend.stalled = asyncio.Event()
+        turn = runner.start(TurnRequest(t["id"], home.alex.id, None), Audience(home.sid, home.alex.id))
+        await backend.stalled.wait()
+        assert runner.cancel(turn.id)
+        if twice:  # cancelled again while it winds down (deleting the conversation stops it too)
+            await asyncio.sleep(0)
+            turn._task.cancel()
+        await runner.wait_idle()
+    asyncio.run(flow(False))
+    assert _used(home, home.alex) == 120 + 507
+    backend.script = []
+    asyncio.run(flow(True))
+    assert _used(home, home.alex) == 120 + 507 + 507
+    assert home.db.execute("SELECT count(*) FROM messages WHERE author_kind = 'piglet'").fetchone()[0] == 0
+
+
+def test_a_failed_model_call_counts_what_it_used(home):
+    t = cv.create_thread(home.db, home.sid, home.alex.id, shared=False)
+    cv.add_message(home.db, t, author_kind="user", author_user_id=home.alex.id, text="hi")
+
+    class Fails(FakeBackend):
+        async def turn(self, *, on_usage=None, **kw):
+            on_usage(types.SimpleNamespace(input_tokens=300, output_tokens=0))
+            raise RuntimeError("connection reset")
+    _, events = run(Agent(home.path, Fails(), clock=lambda: NOW), TurnRequest(t["id"], home.alex.id, None))
+    assert events[-1]["response"]["status"] == "error" and _used(home, home.alex) == 300
 
 
 def test_echo_content_drops_declined_attempt():

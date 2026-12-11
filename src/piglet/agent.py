@@ -17,6 +17,10 @@ audience instead, only the read tools, and its text becomes a log entry for that
 Demo spaces (demo.py) run on ``demo_backend`` (``DEMO_AGENT_MODEL``) when one is set, with the
 same tools, scopes and daily token budget.
 
+Budget: the requester's tokens go into ``usage_daily`` however the turn ends (done, error, or
+cancelled part way, counting what the model call in flight had used so far), and the reply
+classifier's calls count there too (``Agent.over_budget``, ``Agent.count_tokens``).
+
 History: a thread's messages are its context. Earlier Piglet messages go back as
 text only; tool calls and thinking live only inside the turn that made them, which
 is append-only (safe with preserved thinking). Human messages in a shared thread
@@ -32,6 +36,7 @@ server's thread row). So the bytes are sent once per reply that needs them, not 
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import sqlite3
@@ -166,7 +171,16 @@ class ModelBackend(Protocol):
     model: str
 
     async def turn(self, *, system: str, tools: list[dict[str, Any]], messages: list[dict[str, Any]],
-                   on_text: Callable[[str], Awaitable[None]]) -> ModelResult: ...
+                   on_text: Callable[[str], Awaitable[None]],
+                   on_usage: Callable[[Any], None] | None = None) -> ModelResult: ...
+
+
+def usage_tokens(usage: Any) -> tuple[int, int, int]:
+    """(input incl. cache reads and writes, output, cache reads) from an API usage object."""
+    cache_read = int(getattr(usage, "cache_read_input_tokens", 0) or 0)
+    cache_write = int(getattr(usage, "cache_creation_input_tokens", 0) or 0)
+    return (int(getattr(usage, "input_tokens", 0) or 0) + cache_read + cache_write,
+            int(getattr(usage, "output_tokens", 0) or 0), cache_read)
 
 
 class AnthropicBackend:
@@ -181,7 +195,8 @@ class AnthropicBackend:
         self._max_tokens = max_tokens
 
     async def turn(self, *, system: str, tools: list[dict[str, Any]], messages: list[dict[str, Any]],
-                   on_text: Callable[[str], Awaitable[None]]) -> ModelResult:
+                   on_text: Callable[[str], Awaitable[None]],
+                   on_usage: Callable[[Any], None] | None = None) -> ModelResult:
         kwargs: dict[str, Any] = dict(
             model=self.model, max_tokens=self._max_tokens,
             system=[{"type": "text", "text": system, "cache_control": {"type": "ephemeral"}}],
@@ -197,6 +212,8 @@ class AnthropicBackend:
             async for event in stream:
                 if event.type == "text":
                     await on_text(event.text)
+                elif on_usage is not None and event.type in ("message_start", "message_delta"):
+                    on_usage(stream.current_message_snapshot.usage)  # so far, in case the turn is cancelled
             return await stream.get_final_message()
 
 
@@ -256,6 +273,7 @@ class _TurnState:
     tokens_in: int = 0
     tokens_out: int = 0
     cache_read: int = 0
+    in_flight: int = 0  # tokens the model call still streaming has used so far
     tools_used: list[str] = field(default_factory=list)
     proposals: list[str] = field(default_factory=list)
 
@@ -299,6 +317,30 @@ class _FileResult:
     blocks: list[dict[str, Any]]
 
 
+async def _finish_despite_cancel(coro: Awaitable[Any]) -> None:
+    """Await ``coro`` to the end even if this task is cancelled meanwhile; the cancel is then
+    raised once it's done."""
+    task = asyncio.ensure_future(coro)
+    cancelled = False
+    while not task.done():
+        try:
+            await asyncio.shield(task)
+        except asyncio.CancelledError:
+            cancelled = True
+    task.result()
+    if cancelled:
+        raise asyncio.CancelledError
+
+
+def _add_usage(db, user_id: str, day: str, tokens: int) -> None:
+    if not tokens:
+        return
+    with transaction(db):
+        db.execute("INSERT INTO usage_daily (user_id, day, tokens) VALUES (?, ?, ?) "
+                   "ON CONFLICT (user_id, day) DO UPDATE SET tokens = tokens + excluded.tokens",
+                   (user_id, day, tokens))
+
+
 class Agent:
     def __init__(self, db_path: str | Path, backend: ModelBackend, *, daily_token_budget: int = 2_000_000,
                  demo_backend: ModelBackend | None = None, clock: Callable[[], float] = time.time,
@@ -313,6 +355,21 @@ class Agent:
     # ------------------------------------------------------------ helpers --
     def _db(self):
         return connect(self._db_path)
+
+    def _day(self, db, space_id: str) -> str:
+        """Today in the space's timezone: the day usage_daily counts against."""
+        tz = db.execute("SELECT timezone FROM spaces WHERE id = ?", (space_id,)).fetchone()["timezone"]
+        return datetime.fromtimestamp(self._clock(), ZoneInfo(tz)).date().isoformat()
+
+    def over_budget(self, db, user_id: str, space_id: str) -> bool:
+        """Has this person used up today's token budget?"""
+        row = db.execute("SELECT tokens FROM usage_daily WHERE user_id = ? AND day = ?",
+                         (user_id, self._day(db, space_id))).fetchone()
+        return (row["tokens"] if row else 0) >= self._budget
+
+    def count_tokens(self, db, user_id: str, space_id: str, tokens: int) -> None:
+        """Add model tokens spent for this person (a turn, or the reply classifier) to today's usage."""
+        _add_usage(db, user_id, self._day(db, space_id), tokens)
 
     def _load(self, req: TurnRequest) -> dict[str, Any]:
         """Everything the turn needs, read on a worker thread with its own connection."""
@@ -483,13 +540,16 @@ class Agent:
                     with transaction(db):
                         db.executemany("UPDATE proposals SET message_id = ? WHERE id = ?",
                                        [(mid, p) for p in st.proposals])
-            total = st.tokens_in + st.tokens_out
-            if req.requester_id and total:
-                with transaction(db):
-                    db.execute("INSERT INTO usage_daily (user_id, day, tokens) VALUES (?, ?, ?) "
-                               "ON CONFLICT (user_id, day) DO UPDATE SET tokens = tokens + excluded.tokens",
-                               (req.requester_id, ctx["now"].date().isoformat(), total))
             return mid
+        finally:
+            db.close()
+
+    def _record_usage(self, ctx: dict[str, Any], req: TurnRequest, st: _TurnState) -> None:
+        if not req.requester_id:
+            return
+        db = self._db()
+        try:
+            _add_usage(db, req.requester_id, ctx["now"].date().isoformat(), st.tokens_in + st.tokens_out + st.in_flight)
         finally:
             db.close()
 
@@ -498,6 +558,15 @@ class Agent:
         started = self._clock()
         st = _TurnState()
         ctx = await anyio.to_thread.run_sync(self._load, req)
+        try:
+            return await self._run(req, emit, ctx, st, started)
+        finally:
+            # Every exit counts the tokens spent, a cancelled turn's (ChatRunner.cancel) too, and
+            # the write finishes even if the task is cancelled again meanwhile.
+            await _finish_despite_cancel(anyio.to_thread.run_sync(self._record_usage, ctx, req, st))
+
+    async def _run(self, req: TurnRequest, emit: Emit, ctx: dict[str, Any], st: _TurnState,
+                   started: float) -> dict[str, Any]:
         backend = (self._demo_backend if ctx["space"]["kind"] == "demo" and self._demo_backend is not None
                    else self._backend)
 
@@ -534,22 +603,25 @@ class Agent:
                 st.add_text(t)
                 emit({"type": "text-delta", "text": t})
 
+            def on_usage(usage: Any) -> None:
+                tin, tout, _ = usage_tokens(usage)
+                st.in_flight = tin + tout
+
             try:
                 resp = await backend.turn(system=SYSTEM_PROMPT,
                                                 tools=READ_TOOLS if ctx["thread"] is None else TOOLS,
                                                 messages=messages,
-                                                on_text=on_text)
+                                                on_text=on_text, on_usage=on_usage)
             except Exception as e:
                 # The API's own message (e.g. a 400's reason) says what to fix; it never echoes the
                 # request, so no conversation or bank data ends up in the log.
                 log_event(logger, logging.ERROR, "agent_model_error", exc=type(e).__name__,
                           status=getattr(e, "status_code", None), detail=str(getattr(e, "message", "") or "")[:300])
                 return await finish("error", "I couldn't reach my model just now. Please try again in a minute.")
-            usage = getattr(resp, "usage", None)
-            cache_read = int(getattr(usage, "cache_read_input_tokens", 0) or 0)
-            cache_write = int(getattr(usage, "cache_creation_input_tokens", 0) or 0)
-            st.tokens_in += int(getattr(usage, "input_tokens", 0) or 0) + cache_read + cache_write
-            st.tokens_out += int(getattr(usage, "output_tokens", 0) or 0)
+            tin, tout, cache_read = usage_tokens(getattr(resp, "usage", None))
+            st.in_flight = 0
+            st.tokens_in += tin
+            st.tokens_out += tout
             st.cache_read += cache_read
             messages.append({"role": "assistant", "content": echo_content(resp.content)})
 

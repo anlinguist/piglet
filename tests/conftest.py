@@ -110,12 +110,14 @@ class FakeBackend:
         self.script = list(script)
         self.calls = []
 
-    async def turn(self, *, system, tools, messages, on_text):
+    async def turn(self, *, system, tools, messages, on_text, on_usage=None):
         import copy
         self.calls.append({"system": system, "tools": tools, "messages": copy.deepcopy(messages)})
         step = self.script.pop(0)
         if isinstance(step, Exception):
             raise step
+        if on_usage is not None:  # like the API's message_start: input counted before any output
+            on_usage(_types.SimpleNamespace(input_tokens=100, output_tokens=0))
         for b in step:
             if b.type == "text":
                 await on_text(b.text)

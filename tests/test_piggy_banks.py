@@ -282,6 +282,31 @@ def test_purchases_in_a_shared_category_wait_to_be_sorted(home):
     assert piggy_banks.to_sort(db, scope, "2026-11") == []
 
 
+def test_the_sort_suggestion_reads_only_shared_budget_accounts(home):
+    """Where a merchant's purchase went last time comes from the space's shared budget accounts,
+    never from a member's private card, however recently that changed."""
+    db, cats = home.db, ids_by_key(home.db, home.sid)
+    scope = scope_for(db, Audience(home.sid))
+    family = make_piggy_bank(db, home.sid, home.alex.id, "Family fun", 50_000, category_ids=[cats["shopping"]])
+    alex = make_piggy_bank(db, home.sid, home.alex.id, "Alex fun", 20_000, category_ids=[cats["shopping"]])
+    sync_more(home, "s-card", txn("s-card", -3_000, merchant="Amazon", primary="GENERAL_MERCHANDISE",
+                                  date="2026-10-08", id="sam-amz"))
+    db.execute("UPDATE transactions SET piggy_bank_id = ?, updated_at = updated_at + 1000 "
+               "WHERE provider_txn_id = 'sam-amz'", (family,))  # e.g. sorted while the card was shared
+    db.commit()
+    sync_more(home, "joint", txn("joint", -4_500, merchant="Amazon", primary="GENERAL_MERCHANDISE",
+                                 date="2026-10-09", id="amz1"))
+    [p] = piggy_banks.to_sort(db, scope, "2026-10")
+    assert p["suggested"] is None  # Sam's private card says nothing
+    piggy_banks.sort(db, scope, home.alex.id, p["id"], alex)
+    sync_more(home, "joint", txn("joint", -2_000, merchant="Amazon", primary="GENERAL_MERCHANDISE",
+                                 date="2026-10-10", id="amz2"))
+    db.execute("UPDATE transactions SET updated_at = updated_at + 5000 WHERE provider_txn_id = 'sam-amz'")
+    db.commit()
+    [p2] = piggy_banks.to_sort(db, scope, "2026-10")
+    assert p2["suggested"] == alex  # the shared purchase, though Sam's private one changed since
+
+
 def test_piggy_banks_can_be_put_in_order(home):
     db, cats = home.db, ids_by_key(home.db, home.sid)
     for name in ("Bills", "Groceries", "Mine", "Yours"):

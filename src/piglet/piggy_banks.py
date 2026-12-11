@@ -342,17 +342,21 @@ def to_sort(db: sqlite3.Connection, scope: Scope, month: str, txn_ids: list[str]
                     "currency": r["currency"], "merchant": r["merchant"], "category": r["category"],
                     "account": r["account"], "mask": r["mask"],
                     "options": [{"id": p, "name": names[p]} for p in options],
-                    "suggested": _suggest(db, scope.space_id, r["merchant_name"], options)})
+                    "suggested": _suggest(db, scope, r["merchant_name"], options)})
     return out
 
 
-def _suggest(db: sqlite3.Connection, space_id: str, merchant: str | None, options: list[str]) -> str | None:
-    """Where this merchant's last sorted purchase went, if that's one of the options."""
+def _suggest(db: sqlite3.Connection, scope: Scope, merchant: str | None, options: list[str]) -> str | None:
+    """Where this merchant's last sorted purchase went, if that's one of the options. Only the
+    scope's shared budget accounts count, like the purchases being sorted."""
     if not merchant:
         return None
-    row = db.execute("SELECT piggy_bank_id FROM transactions WHERE space_id = ? AND merchant_name = ? "
-                     "AND piggy_bank_id IS NOT NULL AND removed_at IS NULL ORDER BY updated_at DESC LIMIT 1",
-                     (space_id, merchant)).fetchone()
+    where, params = scope.sql("a.id")
+    row = db.execute(f"""SELECT t.piggy_bank_id FROM transactions t JOIN accounts a ON a.id = t.account_id
+                         WHERE t.space_id = ? AND {where} AND a.visibility = 'shared' AND a.include_in_budget = 1
+                           AND t.merchant_name = ? AND t.piggy_bank_id IS NOT NULL AND t.removed_at IS NULL
+                         ORDER BY t.updated_at DESC LIMIT 1""",
+                     [scope.space_id, *params, merchant]).fetchone()
     return row["piggy_bank_id"] if row and row["piggy_bank_id"] in options else None
 
 

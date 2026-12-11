@@ -268,6 +268,28 @@ class WebAuth:
         return ctype == "application/json"
 
 
+class BodyTooLarge(Exception):
+    pass
+
+
+async def read_body(request: Request, limit: int) -> bytes:
+    """The request body, up to ``limit`` bytes. A larger one raises BodyTooLarge without being
+    read (its Content-Length says so) or as soon as the stream passes the limit (chunked), so
+    nothing over the cap is held in memory, and before any session lookup."""
+    try:
+        declared = int(request.headers.get("content-length") or 0)
+    except ValueError:
+        declared = 0  # the stream's running total still applies
+    if declared > limit:
+        raise BodyTooLarge
+    buf = bytearray()
+    async for chunk in request.stream():
+        buf += chunk
+        if len(buf) > limit:
+            raise BodyTooLarge
+    return bytes(buf)
+
+
 def profile(db: sqlite3.Connection, user_id: str) -> dict[str, Any]:
     row = db.execute("SELECT given_name, picture FROM user_profiles WHERE user_id = ?", (user_id,)).fetchone()
     return {"given_name": row["given_name"], "picture": row["picture"]} if row else {"given_name": "", "picture": ""}

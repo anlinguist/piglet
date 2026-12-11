@@ -8,6 +8,9 @@ conversation and decides.
 The classifier sees only message text (names and words, never bank data) and has no
 tools, so it can't change what a turn may read. Decisions are logged without
 message text; overrides ("jump in") are the eval set for tuning the threshold.
+
+Its tokens count toward the poster's daily budget (``Decision.tokens``, added by
+chat_routes), and someone over budget isn't classified: Piglet stays quiet.
 """
 
 from __future__ import annotations
@@ -18,6 +21,7 @@ import re
 from dataclasses import dataclass
 from typing import Any, Protocol
 
+from .agent import usage_tokens
 from .logs import log_event
 
 logger = logging.getLogger(__name__)
@@ -47,12 +51,19 @@ SCHEMA = {
 @dataclass(frozen=True)
 class Decision:
     reply: bool
-    reason: str          # mention | forced | private | first_message | classifier | classifier_error
+    reason: str          # mention | forced | private | first_message | classifier | classifier_error | over_budget
     confidence: float | None = None
+    tokens: int = 0      # the classifier call's, for the poster's daily usage
 
 
 class ClassifierBackend(Protocol):
-    async def classify(self, transcript: str) -> dict[str, Any]: ...
+    async def classify(self, transcript: str) -> dict[str, Any]: ...  # {reply, confidence, tokens?}
+
+
+class ClassifierError(RuntimeError):
+    def __init__(self, message: str, tokens: int) -> None:
+        super().__init__(message)
+        self.tokens = tokens  # spent anyway
 
 
 class AnthropicClassifier:
@@ -67,10 +78,14 @@ class AnthropicClassifier:
             output_config={"effort": self._effort, "format": {"type": "json_schema", "schema": SCHEMA}},
             messages=[{"role": "user", "content": transcript}],
         )
+        tin, tout, _ = usage_tokens(getattr(resp, "usage", None))
         if resp.stop_reason in ("refusal", "max_tokens"):
-            raise RuntimeError(f"classifier stopped: {resp.stop_reason}")
-        text = next(b.text for b in resp.content if getattr(b, "type", None) == "text")
-        return json.loads(text)
+            raise ClassifierError(f"classifier stopped: {resp.stop_reason}", tin + tout)
+        try:
+            out = json.loads(next(b.text for b in resp.content if getattr(b, "type", None) == "text"))
+            return {"reply": out.get("reply"), "confidence": out.get("confidence", 0), "tokens": tin + tout}
+        except (StopIteration, ValueError, AttributeError) as e:
+            raise ClassifierError("classifier output unreadable", tin + tout) from e
 
 
 def mentions_piglet(text: str) -> bool:
@@ -78,7 +93,7 @@ def mentions_piglet(text: str) -> bool:
 
 
 async def should_reply(backend: ClassifierBackend | None, *, shared: bool, first_message: bool, forced: bool,
-                       new_text: str, recent: list[tuple[str, str]]) -> Decision:
+                       new_text: str, recent: list[tuple[str, str]], over_budget: bool = False) -> Decision:
     """``recent``: (speaker, text) pairs before the new message, oldest first; speaker is a
     member's name or "Piglet". The new message's speaker is the last element's author."""
     if not shared:
@@ -89,6 +104,8 @@ async def should_reply(backend: ClassifierBackend | None, *, shared: bool, first
         return Decision(True, "first_message")
     if mentions_piglet(new_text):
         return Decision(True, "mention")
+    if over_budget:  # the poster has used today's tokens: no classifier call
+        return Decision(False, "over_budget")
     if backend is None:
         return Decision(False, "classifier_error")
     lines = [f"[{who}]: {text[:500]}" for who, text in recent[-RECENT:]]
@@ -99,7 +116,7 @@ async def should_reply(backend: ClassifierBackend | None, *, shared: bool, first
         reply, conf = bool(out.get("reply")), float(out.get("confidence", 0))
     except Exception as e:  # never block the chat on the classifier
         log_event(logger, logging.WARNING, "reply_classifier_error", exc=type(e).__name__)
-        return Decision(False, "classifier_error")
-    decision = Decision(reply and conf >= THRESHOLD, "classifier", conf)
+        return Decision(False, "classifier_error", tokens=int(getattr(e, "tokens", 0) or 0))
+    decision = Decision(reply and conf >= THRESHOLD, "classifier", conf, int(out.get("tokens") or 0))
     log_event(logger, logging.INFO, "reply_decision", reply=decision.reply, confidence=round(conf, 2))
     return decision

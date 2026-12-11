@@ -26,11 +26,11 @@ BASE = "https://piglet.test"
 
 class Classifier:
     def __init__(self, reply):
-        self.reply, self.calls = reply, 0
+        self.reply, self.calls, self.tokens = reply, 0, 0
 
     async def classify(self, transcript):
         self.calls += 1
-        return {"reply": self.reply, "confidence": 0.95}
+        return {"reply": self.reply, "confidence": 0.95, "tokens": self.tokens}
 
 
 @pytest.fixture
@@ -107,6 +107,50 @@ def test_shared_thread_chatter_is_left_alone_until_mentioned(api):
     assert (quiet["reply"], quiet["reason"]) == (False, "classifier")
     assert (loud["reply"], loud["reason"]) == (True, "mention")
     assert api.classifier.calls == 1
+
+
+def test_the_reply_classifier_counts_toward_the_daily_budget(api):
+    """Each classifier call is added to the poster's usage, and once they're over today's budget
+    Piglet stays quiet without asking the classifier."""
+    api.backend.script = [[block_text("Hello")]]
+    api.classifier.tokens = 300
+
+    def used(user):
+        row = api.db.execute("SELECT tokens FROM usage_daily WHERE user_id = ?", (user.id,)).fetchone()
+        return row[0] if row else 0
+
+    async def flow():
+        async with api.client(api.alex) as a, api.client(api.sam) as s:
+            tid = (await a.post(f"{api.sp}/threads", json={"shared": True, "text": "hi"})).json()["thread"]["id"]
+            await api.runner.wait_idle()
+            alex_before = used(api.alex)
+            quiet = (await s.post(f"{api.sp}/threads/{tid}/messages", json={"text": "see you at 6"})).json()
+            assert (quiet["reply"]["reason"], used(api.sam), used(api.alex)) == ("classifier", 300, alex_before)
+            api.db.execute("UPDATE usage_daily SET tokens = 2000000 WHERE user_id = ?", (api.sam.id,))
+            api.db.commit()
+            over = (await s.post(f"{api.sp}/threads/{tid}/messages", json={"text": "ok"})).json()
+            assert (over["reply"]["reply"], over["reply"]["reason"]) == (False, "over_budget")
+    go(flow)
+    assert api.classifier.calls == 1
+
+
+def test_posting_is_rate_limited_per_person(api):
+    from piglet.chat_routes import MESSAGES_PER_MINUTE
+    api.backend.script = [[block_text("Hello")]]
+
+    async def flow():
+        async with api.client(api.alex) as a, api.client(api.sam) as s:
+            tid = (await a.post(f"{api.sp}/threads", json={"shared": True, "text": "hi"})).json()["thread"]["id"]
+            await api.runner.wait_idle()
+            codes = [(await s.post(f"{api.sp}/threads/{tid}/messages", json={"text": f"n{i}"})).status_code
+                     for i in range(MESSAGES_PER_MINUTE + 1)]
+            other = (await a.post(f"{api.sp}/threads/{tid}/messages", json={"text": "me too"})).status_code
+            return codes, other
+    codes, other = go(flow)
+    assert codes == [200] * MESSAGES_PER_MINUTE + [429] and other == 200
+    assert api.classifier.calls == MESSAGES_PER_MINUTE + 1  # the refused one wasn't classified or saved
+    n = api.db.execute("SELECT count(*) FROM messages WHERE author_user_id = ?", (api.sam.id,)).fetchone()[0]
+    assert n == MESSAGES_PER_MINUTE
 
 
 def test_private_threads_and_their_turns_are_invisible_to_others(api):
@@ -326,7 +370,7 @@ def test_deleting_a_thread_stops_piglet_before_it_goes(api):
     import asyncio
     started = []
 
-    async def slow(*, system, tools, messages, on_text):
+    async def slow(*, system, tools, messages, on_text, on_usage=None):
         await on_text("Let me look")
         started.append(True)
         await asyncio.Event().wait()  # never answers

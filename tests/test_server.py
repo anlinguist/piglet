@@ -466,3 +466,68 @@ def test_signing_out_stops_push_to_that_device(env):
     assert wp.send(env.db, env.alex.id, "Piglet", "Hi") == []
     retention.sweep(env.db, 2_000_000_000)
     assert laptop["endpoint"] not in endpoints()
+
+
+class _Chunks:
+    """A request body sent in chunks, counting how much the app pulled. Without a Content-Length
+    header it goes chunked."""
+
+    def __init__(self, data: bytes, chunk: int = 4096):
+        self.data, self.chunk, self.sent = data, chunk, 0
+
+    async def __aiter__(self):
+        while self.sent < len(self.data):
+            part = self.data[self.sent:self.sent + self.chunk]
+            self.sent += len(part)
+            yield part
+
+
+def _post(env, user_id, path, body: _Chunks, declared: int | None = None):
+    async def go():
+        async with env.client_for(user_id) as c:
+            headers = {"content-type": "application/json"}
+            if declared is not None:
+                headers["content-length"] = str(declared)
+            return await c.post(path, content=body, headers=headers)
+    return anyio.run(go)
+
+
+def test_bodies_over_the_cap_are_refused_before_sign_in_is_checked(env):
+    from piglet.server import MAX_BODY
+    huge = b"{}" + b" " * (8 * 1024 * 1024)
+    for path in (sp(env) + "/plaid/link-token", sp(env) + "/threads", "/app/auth/logout"):
+        # Declared too large: refused without reading it.
+        body = _Chunks(huge)
+        assert _post(env, None, path, body, declared=len(huge)).status_code == 413, path
+        assert body.sent <= body.chunk, path
+        # Chunked, no Content-Length: refused once the stream passes the cap.
+        body = _Chunks(huge)
+        assert _post(env, None, path, body).status_code == 413, path
+        assert body.sent <= MAX_BODY + body.chunk, path
+    # Exactly the cap is fine (it reaches the session check), one byte over isn't.
+    at_cap = b"{}" + b" " * (MAX_BODY - 2)
+    assert _post(env, None, sp(env) + "/plaid/link-token", _Chunks(at_cap)).status_code == 401
+    assert _post(env, None, sp(env) + "/plaid/link-token", _Chunks(at_cap + b" ")).status_code == 413
+    assert _post(env, env.alex.id, sp(env) + "/plaid/link-token", _Chunks(at_cap)).status_code == 200
+    assert _post(env, env.alex.id, sp(env) + "/plaid/link-token", _Chunks(at_cap),
+                 declared=len(at_cap)).status_code == 200
+
+
+def test_webhook_verifier_sees_the_exact_bytes_and_nothing_over_the_cap(env):
+    from piglet.server import MAX_WEBHOOK_BODY
+    from piglet.webhooks import WebhookRejected
+    seen = []
+
+    class Verifier:
+        def verify(self, raw, token):
+            seen.append(raw)
+            raise WebhookRejected("test")
+    env.svc.verifier = Verifier()
+    raw = json.dumps({"webhook_type": "TRANSACTIONS", "pad": "x" * (MAX_WEBHOOK_BODY - 60)}).encode()
+    raw += b" " * (MAX_WEBHOOK_BODY - len(raw))
+    assert _post(env, None, "/plaid/webhook", _Chunks(raw, chunk=1000)).status_code == 401
+    assert seen == [raw]
+    over = _Chunks(raw + b" ")
+    assert _post(env, None, "/plaid/webhook", over).status_code == 413
+    assert _post(env, None, "/plaid/webhook", _Chunks(raw), declared=MAX_WEBHOOK_BODY + 1).status_code == 413
+    assert seen == [raw]

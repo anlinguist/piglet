@@ -144,7 +144,7 @@ from .logs import log_event
 from .providers.base import BankProvider, ProviderError
 from .scope import Audience, scope_for
 from .sync import LINK_KINDS, AlreadyLinked, missing_products, LinkedAccountHint, disconnect, link_connection
-from .webauth import WebAuth, profile, resolve_login
+from .webauth import BodyTooLarge, WebAuth, profile, read_body, resolve_login
 from .webhooks import PlaidWebhookVerifier, WebhookRejected, handle
 from .chat import ChatRunner, Hub
 from .chat_routes import build_chat_routes
@@ -265,8 +265,9 @@ def build_app(svc: Services) -> Starlette:
                 return _err(403, "bad origin")
             body: dict[str, Any] = {}
             if mutating:
-                raw = await request.body()
-                if len(raw) > MAX_BODY:
+                try:
+                    raw = await read_body(request, MAX_BODY)
+                except BodyTooLarge:
                     return _err(413, "request too large")
                 try:
                     parsed = json.loads(raw) if raw else {}
@@ -924,8 +925,9 @@ def build_app(svc: Services) -> Starlette:
     async def plaid_webhook(request: Request) -> Response:
         if svc.verifier is None:
             return _err(404, "not found")
-        raw = await request.body()
-        if len(raw) > MAX_WEBHOOK_BODY:
+        try:
+            raw = await read_body(request, MAX_WEBHOOK_BODY)  # the exact bytes the signature covers
+        except BodyTooLarge:
             return _err(413, "too large")
         token = request.headers.get("plaid-verification")
 
@@ -985,8 +987,9 @@ def build_app(svc: Services) -> Starlette:
     async def logout(request: Request) -> Response:
         if not host_ok(request) or not svc.auth.check_origin(request):
             return _err(403, "bad origin")
-        raw = await request.body()
-        if len(raw) > MAX_BODY:
+        try:
+            raw = await read_body(request, MAX_BODY)
+        except BodyTooLarge:
             return _err(413, "request too large")
         try:
             body = json.loads(raw) if raw else {}

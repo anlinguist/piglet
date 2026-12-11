@@ -202,6 +202,29 @@ def test_cancelled_not_recurring_and_paid_back(world):
     assert charged_after_cancel(world.db, 0) == []  # once
 
 
+def test_charged_after_cancel_goes_to_the_accounts_audience_and_never_for_a_hidden_one(world):
+    """Sam's private card: only Sam hears about it. Her account hidden from everyone: nobody does."""
+    from piglet.proactive import charged_after_cancel
+    history = [txn(a, -1_549, merchant=m, date=d, primary="ENTERTAINMENT")
+               for a, m in (("s-priv", "Netflix"), ("s-hid", "Hulu")) for d in monthly(4)]
+    conn, tok = link_with(world, history, user=world.sam, accounts=("s-priv", "s-hid"))
+    set_account_visibility(world.db, world.account_id("s-priv"), world.sam.id, "private")
+    s = series(world)
+    for name in ("Netflix", "Hulu"):
+        recurring.set_choice(world.db, s[name]["id"], "cancelled")
+    world.db.execute("UPDATE accounts SET hidden = 1 WHERE id = ?", (world.account_id("s-hid"),))
+    world.db.execute("UPDATE transactions SET created_at = created_at - 100")
+    world.db.commit()
+    nxt = (TODAY.replace(day=1) + timedelta(days=40)).replace(day=9).isoformat()
+    world.sync(conn, tok, SyncBatch(added=[txn("s-priv", -1_549, merchant="Netflix", date=nxt, primary="ENTERTAINMENT"),
+                                           txn("s-hid", -1_549, merchant="Hulu", date=nxt, primary="ENTERTAINMENT")]))
+    [alert] = charged_after_cancel(world.db, 0)
+    assert alert.audience == Audience(world.sid, world.sam.id)
+    text = world.db.execute("SELECT text FROM log_entries WHERE id = ?", (alert.entry_id,)).fetchone()[0]
+    assert "Netflix" in text and "Hulu" not in text
+    assert world.db.execute("SELECT count(*) FROM log_entries WHERE text LIKE '%Hulu%'").fetchone()[0] == 0
+
+
 def test_a_monthly_coffee_or_burger_is_not_a_subscription(world):
     link_with(world, [txn("chk", -1_200, merchant="McDonald's", date=d, primary="FOOD_AND_DRINK",
                           detailed="FOOD_AND_DRINK_FAST_FOOD") for d in monthly(5)]

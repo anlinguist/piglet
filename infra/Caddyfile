@@ -17,6 +17,16 @@ __DOMAIN__ {
 	# No `encode`: compression would buffer streamed replies and live events.
 	@piglet path / /app /app/* /plaid/webhook /healthz
 	handle @piglet {
+		# Body caps ahead of the app's own (server.py MAX_BODY 16 KB, MAX_WEBHOOK_BODY 64 KB;
+		# attachments.MAX_UPLOAD 10 MB for a file upload).
+		@upload path /app/api/spaces/*/attachments
+		request_body @upload {
+			max_size 11MiB
+		}
+		@notupload not path /app/api/spaces/*/attachments
+		request_body @notupload {
+			max_size 64KiB
+		}
 		reverse_proxy 127.0.0.1:8002 {
 			flush_interval -1
 			stream_close_delay 5m

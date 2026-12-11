@@ -282,7 +282,8 @@ def monthly_recaps(db: sqlite3.Connection, at: float) -> list[NewEntry]:
 
 
 def charged_after_cancel(db: sqlite3.Connection, at: float) -> list[NewEntry]:
-    """Someone said they cancelled a subscription, and it charged again anyway."""
+    """Someone said they cancelled a subscription, and it charged again anyway. Told to the
+    account's audience; nobody hears about a hidden account."""
     out: list[NewEntry] = []
     rows = db.execute(
         """SELECT rs.id AS series_id, rs.merchant_name, rs.space_id, t.id AS txn_id, t.amount_minor, t.currency,
@@ -291,7 +292,7 @@ def charged_after_cancel(db: sqlite3.Connection, at: float) -> list[NewEntry]:
            FROM recurring_series rs
            JOIN transactions t ON t.account_id = rs.account_id AND t.recurring_series_id = rs.id
            JOIN accounts a ON a.id = rs.account_id
-           WHERE rs.status = 'cancelled_by_user' AND rs.cancelled_at IS NOT NULL
+           WHERE rs.status = 'cancelled_by_user' AND rs.cancelled_at IS NOT NULL AND a.hidden = 0
              AND t.created_at >= rs.cancelled_at AND t.removed_at IS NULL AND t.amount_minor < 0""").fetchall()
     for r in rows:
         aud = _account_audience(r["space_id"], r)

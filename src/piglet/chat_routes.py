@@ -41,6 +41,8 @@ import asyncio
 import json
 import logging
 import sqlite3
+import time
+from collections import deque
 from collections.abc import AsyncIterator, Callable
 from dataclasses import dataclass
 from typing import Any
@@ -60,12 +62,14 @@ from .spaces import AccessError, is_demo, members, role
 from .logs import log_event
 from .scope import Audience
 from .views import entry_view, message_view, proposals_for, thread_view
+from .webauth import BodyTooLarge, read_body
 from .db import transaction
 
 logger = logging.getLogger(__name__)
 
 MAX_BODY = 16 * 1024
 SSE_HEARTBEAT = 20.0
+MESSAGES_PER_MINUTE = 20  # per person, across their spaces: well above typing, a bound on scripted posting
 
 
 class ApiError(Exception):
@@ -88,6 +92,17 @@ def build_chat_routes(svc: Any, db_open: Callable[[], sqlite3.Connection],
                       host_ok: Callable[[Request], bool]) -> list[Route]:
     runner = svc.runner  # None when no Anthropic key is configured
     hub = svc.hub
+    posted: dict[str, deque[float]] = {}  # user id -> when their recent messages were posted
+
+    def too_fast(user_id: str) -> bool:
+        t = time.monotonic()
+        recent = posted.setdefault(user_id, deque())
+        while recent and t - recent[0] >= 60:
+            recent.popleft()
+        if len(recent) >= MESSAGES_PER_MINUTE:
+            return True
+        recent.append(t)
+        return False
 
     async def prelude(request: Request, *, mutating: bool,
                       upload: bool = False) -> tuple[Who | None, dict[str, Any], Response | None]:
@@ -104,20 +119,13 @@ def build_chat_routes(svc: Any, db_open: Callable[[], sqlite3.Connection],
         body: dict[str, Any] = {}
         if upload:  # a file: raw bytes (the same guards, a larger cap, no JSON)
             try:
-                declared = int(request.headers.get("content-length") or 0)
-            except ValueError:
-                return None, {}, _err(400, "bad content length")
-            if declared > attachments.MAX_UPLOAD:
+                body = {"data": await read_body(request, attachments.MAX_UPLOAD)}
+            except BodyTooLarge:
                 return None, {}, _err(413, "That file is too large (up to 10 MB).")
-            buf = bytearray()
-            async for chunk in request.stream():
-                buf += chunk
-                if len(buf) > attachments.MAX_UPLOAD:
-                    return None, {}, _err(413, "That file is too large (up to 10 MB).")
-            body = {"data": bytes(buf)}
         elif mutating:
-            raw = await request.body()
-            if len(raw) > MAX_BODY:
+            try:
+                raw = await read_body(request, MAX_BODY)
+            except BodyTooLarge:
                 return None, {}, _err(413, "request too large")
             try:
                 body = json.loads(raw) if raw else {}
@@ -199,20 +207,23 @@ def build_chat_routes(svc: Any, db_open: Callable[[], sqlite3.Connection],
             return {"reply": False, "reason": "agent_disabled", "turnId": None}
         shared = thread["audience"] == "shared"
 
-        def recent(db: sqlite3.Connection) -> tuple[list[tuple[str, str]], int, int, bool]:
+        def recent(db: sqlite3.Connection) -> tuple[list[tuple[str, str]], int, int, bool, bool]:
             names = {m.id: m.display_name for m in members(db, thread["space_id"])}
             msgs = conversation.messages(db, thread["id"], limit=10)
             files = attachments.for_messages(db, [m["id"] for m in msgs])
             pairs = [(names.get(m["author_user_id"], "Member") if m["author_kind"] == "user" else "Piglet",
                       " ".join(x for x in (m["text"], attachments.summary(files.get(m["id"], []))) if x))
                      for m in msgs]
-            return pairs, len(msgs), len(names), is_demo(db, thread["space_id"])
-        pairs, count, people, demo = await in_db(recent)
+            over = runner.agent.over_budget(db, w.user_id, thread["space_id"])
+            return pairs, len(msgs), len(names), is_demo(db, thread["space_id"]), over
+        pairs, count, people, demo, over = await in_db(recent)
         # Demo spaces decide on the demo model (DEMO_AGENT_MODEL), like their turns.
         classifier = (getattr(svc, "demo_classifier", None) or svc.classifier) if demo else svc.classifier
         # In a space of one, nobody else is in the conversation: always answer, like a private thread.
         decision = await should_reply(classifier, shared=shared and people > 1, first_message=count <= 1,
-                                      forced=forced, new_text=text, recent=pairs)
+                                      forced=forced, new_text=text, recent=pairs, over_budget=over)
+        if decision.tokens:  # the classifier's call counts toward the poster's daily budget
+            await in_db(lambda db: runner.agent.count_tokens(db, w.user_id, thread["space_id"], decision.tokens))
         if not decision.reply:
             return {"reply": False, "reason": decision.reason, "turnId": None}
         aud = Audience(thread["space_id"]) if shared else Audience(thread["space_id"],
@@ -262,6 +273,8 @@ def build_chat_routes(svc: Any, db_open: Callable[[], sqlite3.Connection],
             raise ValueError("title and text must be strings")
         if text is not None and len(text) > conversation.MESSAGE_MAX:
             raise ValueError(f"messages are limited to {conversation.MESSAGE_MAX} characters")
+        if too_fast(w.user_id):  # a new conversation counts like a message
+            raise ApiError(429, "You're sending messages very quickly. Try again in a minute.")
 
         def run(db: sqlite3.Connection) -> tuple[dict[str, Any], dict[str, Any] | None, dict[str, Any] | None]:
             with transaction(db):  # a refused file leaves no thread behind
@@ -343,6 +356,8 @@ def build_chat_routes(svc: Any, db_open: Callable[[], sqlite3.Connection],
             raise ValueError("text is required")
         if len(text) > conversation.MESSAGE_MAX:
             raise ValueError(f"messages are limited to {conversation.MESSAGE_MAX} characters")
+        if too_fast(w.user_id):
+            raise ApiError(429, "You're sending messages very quickly. Try again in a minute.")
 
         def run(db: sqlite3.Connection) -> Any:
             same_space(db, w, "threads", request.path_params["id"], "thread")

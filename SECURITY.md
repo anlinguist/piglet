@@ -33,7 +33,7 @@ the ones needed to run the app (see "Third parties").
   in: no Google account can be bound to it (a database trigger), sign-in refuses its reserved
   `.invalid` address, and it can never hold a session. Sessions are random tokens stored only
   as hashes, sent in `__Host-` cookies that are `Secure`, `HttpOnly` and `SameSite=Lax`, and
-  expire after 90 days.
+  expire 90 days after sign-in, however much they're used.
 - **Multi-factor step-up with passkeys**: before anything sensitive (opening Plaid Link to
   connect or reconnect a bank, disconnecting a bank, inviting people, changing roles,
   removing someone, deleting a space other than a demo, removing a passkey), the person must pass a WebAuthn
@@ -42,7 +42,7 @@ the ones needed to run the app (see "Third parties").
   are bound to Piglet's domain. Challenges are random, single-use and expire in 5 minutes;
   signature counters are checked. Adding another passkey or removing one needs a passkey
   check (or, to recover a lost passkey, a fresh Google sign-in), and removing one ends every
-  session's confirmation. The step-up and the app lock apply to anyone in at least one real
+  session's confirmation. Removing the last one also signs out the person's other sessions. The step-up and the app lock apply to anyone in at least one real
   (non-demo) space; someone whose only space is a demo of made-up data isn't asked for a
   passkey, and joining or creating a real space turns both on for the whole session at once.
 - **Inside the app**, visibility is enforced on the server: every read is limited to the
@@ -84,7 +84,7 @@ the ones needed to run the app (see "Third parties").
 - Every API route goes through one wrapper that checks the host, takes the user from the
   session only, requires same-origin JSON for changes, caps request bodies, and returns
   generic errors (`server.py`).
-- Plaid webhooks are verified (signed JWT, key fetched from Plaid, body hash, freshness)
+- Plaid webhooks are verified (signed JWT, key fetched from Plaid and kept, body hash, freshness)
   before they are trusted, and a webhook only ever triggers a pull from Plaid with the
   stored token (`webhooks.py`).
 - The AI agent cannot change data: changes are proposals with server-written summaries that
@@ -169,7 +169,7 @@ The full schedule and disposal methods are in [RETENTION.md](RETENTION.md). In s
   answer it, over the API (not used for training under Anthropic's
   commercial terms).
 - **Resend**: invite emails (the invited address, the inviter's name and the space's name),
-  sent with a sending-only API key from Secret Manager.
+  sent with a sending-only API key from Secret Manager, a few a day per inviter and per address.
 
 ## Incident response
 

@@ -72,6 +72,15 @@ def make_piggy_bank(db, space_id: str, actor_id: str, name: str, amount_minor: i
 
 
 @pytest.fixture
+def frozen_today(monkeypatch):
+    """The space's "today" is TODAY: for paths that read the clock themselves (accepting a
+    proposal), so they agree with fixtures built around TODAY whatever the real date is."""
+    from piglet import piggy_views
+    monkeypatch.setattr(piggy_views, "space_today", lambda db, space_id: TODAY)
+    return TODAY
+
+
+@pytest.fixture
 def db():
     d = connect(":memory:")
     migrate(d)

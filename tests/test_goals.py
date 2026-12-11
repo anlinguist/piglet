@@ -283,7 +283,7 @@ def test_goals_are_never_spending_piggy_banks(saver):
 
 # --------------------------------------------------------------- proposals --
 
-def test_proposing_and_accepting_a_goal_in_a_shared_conversation(saver):
+def test_proposing_and_accepting_a_goal_in_a_shared_conversation(saver, frozen_today):
     db = saver.db
     thread = cv.create_thread(db, saver.sid, saver.alex.id, shared=True)
     tools = tools_for(saver, thread)

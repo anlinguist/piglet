@@ -325,19 +325,19 @@ def test_members_sort_purchases_they_can_see(env):
     call(env, sam.id, "PATCH", f"{sp(env)}/transactions/{joint_txn}", {"budget_excluded": False})
     cats = {c["name"]: c for c in call(env, sam.id, "GET", sp(env) + "/categories").json()["categories"]}
     assert [p["name"] for p in cats["Groceries"]["piggy_banks"]] == ["Family", "Sam's"]
-    [p] = call(env, sam.id, "GET", sp(env) + "/piggy-banks/to-sort").json()["purchases"]
+    [p] = call(env, sam.id, "GET", sp(env) + "/piggy-banks/to-sort?month=2026-10").json()["purchases"]
     assert p["id"] == joint_txn and [o["id"] for o in p["options"]] == [family, mine]
     entry = conversation.add_log_entry(env.db, Audience(env.sid), kind="alert", label="sort_purchase",
                                        author_kind="system", text="Which piggy bank?",
                                        payload={"sort": {"transaction_id": joint_txn, "options": p["options"]}})
     assert call(env, sam.id, "PATCH", f"{sp(env)}/transactions/{joint_txn}", {"piggy_bank_id": mine}).status_code == 200
-    assert call(env, sam.id, "GET", sp(env) + "/piggy-banks/to-sort").json()["purchases"] == []
+    assert call(env, sam.id, "GET", sp(env) + "/piggy-banks/to-sort?month=2026-10").json()["purchases"] == []
     answer = json.loads(env.db.execute("SELECT payload_json FROM log_entries WHERE id = ?", (entry,)).fetchone()[0])
     assert answer["sort"]["answer"] == {"piggy_bank_id": mine, "name": "Sam's", "by": "Sam"}
     assert call(env, sam.id, "PATCH", f"{sp(env)}/transactions/{card_txn}", {"piggy_bank_id": mine}).status_code == 404
     # Picking a category again lets the category decide: Groceries is shared, so it's back to sort.
     call(env, sam.id, "PATCH", f"{sp(env)}/transactions/{joint_txn}", {"category_id": groceries})
-    assert [p["id"] for p in call(env, sam.id, "GET", sp(env) + "/piggy-banks/to-sort").json()["purchases"]] == [joint_txn]
+    assert [p["id"] for p in call(env, sam.id, "GET", sp(env) + "/piggy-banks/to-sort?month=2026-10").json()["purchases"]] == [joint_txn]
 
 
 def test_checking_a_bank_now_always_syncs_and_asks_the_bank_once_an_hour(env):
@@ -358,6 +358,53 @@ def test_checking_a_bank_now_always_syncs_and_asks_the_bank_once_an_hour(env):
     c = next(x for x in call(env, env.alex.id, "GET", sp(env)).json()["connections"] if x["id"] == conn)
     assert c["refreshed_by"] == "Sam" and c["refreshed_at"]
     assert len(env.provider.refreshed) == 1
+
+
+def test_checking_a_bank_twice_at_once_asks_the_bank_once(env):
+    """The ask is claimed before the bank is called: a second request while the first is still
+    waiting on the bank gets a sync but no ask of its own."""
+    call(env, env.alex.id, "POST", sp(env) + "/plaid/exchange", {"public_token": "p"})
+    env.provider.queue(list(env.provider.items)[-1], SyncBatch(accounts=[acct("chk")]))
+    env.svc.worker.run_pending()
+    conn = env.db.execute("SELECT id FROM connections").fetchone()[0]
+    inner, started = [], []
+    real = env.provider.refresh
+    second = env.client_for(env.alex.id)  # its session is made here, on the test's connection
+
+    async def ask_again():
+        async with second as c:
+            return await c.post(f"{sp(env)}/connections/{conn}/refresh", content="{}",
+                                headers={"content-type": "application/json"})
+
+    def slow_refresh(token):
+        if not started:  # another request arrives while the bank is being asked
+            started.append(True)
+            inner.append(anyio.run(ask_again))  # on this worker thread, which has no event loop
+        return real(token)
+    env.provider.refresh = slow_refresh
+    r = call(env, env.alex.id, "POST", f"{sp(env)}/connections/{conn}/refresh", {})
+    assert r.status_code == 200 and r.json()["asked"] is True
+    assert inner[0].status_code == 200 and inner[0].json()["asked"] is False
+    assert len(env.provider.refreshed) == 1
+
+
+def test_a_refused_ask_frees_the_hour_but_counts_for_the_day(env):
+    from piglet.providers.base import ProviderError
+    call(env, env.alex.id, "POST", sp(env) + "/plaid/exchange", {"public_token": "p"})
+    env.provider.queue(list(env.provider.items)[-1], SyncBatch(accounts=[acct("chk")]))
+    env.svc.worker.run_pending()
+    conn = env.db.execute("SELECT id FROM connections").fetchone()[0]
+    real = env.provider.refresh
+
+    def refuse(token):
+        raise ProviderError("the bank isn't answering")
+    env.provider.refresh = refuse
+    assert call(env, env.alex.id, "POST", f"{sp(env)}/connections/{conn}/refresh", {}).status_code == 502
+    assert env.db.execute("SELECT refreshed_at FROM connections WHERE id = ?", (conn,)).fetchone()[0] is None
+    env.provider.refresh = real
+    r = call(env, env.alex.id, "POST", f"{sp(env)}/connections/{conn}/refresh", {})
+    assert r.json()["asked"] is True
+    assert env.db.execute("SELECT count(*) FROM audit_events WHERE event = 'bank_refreshed'").fetchone()[0] == 2
 
 
 def _state_request(auth, query, sealed):
@@ -531,3 +578,22 @@ def test_webhook_verifier_sees_the_exact_bytes_and_nothing_over_the_cap(env):
     assert _post(env, None, "/plaid/webhook", over).status_code == 413
     assert _post(env, None, "/plaid/webhook", _Chunks(raw), declared=MAX_WEBHOOK_BODY + 1).status_code == 413
     assert seen == [raw]
+
+
+def test_a_session_ends_its_lifetime_after_sign_in_however_much_it_is_used(env):
+    """webauth.user_for: using a session doesn't extend it past session_ttl_seconds from sign-in."""
+    from piglet.webauth import LAST_SEEN_WRITE_INTERVAL
+    clock = [1_900_000_000.0]
+    env.svc.auth._clock = lambda: clock[0]
+    ttl = env.s.session_ttl_seconds
+
+    async def go():
+        async with env.client_for(env.alex.id) as c:
+            steps = []
+            for _ in range(4):  # used often, all through its lifetime
+                clock[0] += ttl // 4 - 60
+                steps.append((await c.get("/app/api/me")).status_code)
+            assert steps == [200, 200, 200, 200]
+            clock[0] += 4 * 60 + LAST_SEEN_WRITE_INTERVAL
+            assert (await c.get("/app/api/me")).status_code == 401
+    anyio.run(go)

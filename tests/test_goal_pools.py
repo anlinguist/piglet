@@ -262,7 +262,7 @@ def adjust(tools, *changes):
         for c in changes]})
 
 
-def test_adjustments_are_checked_as_a_whole_and_applied_together(pools):
+def test_adjustments_are_checked_as_a_whole_and_applied_together(pools, frozen_today):
     db, cats = pools.db, ids_by_key(pools.db, pools.sid)
     groceries = make_piggy_bank(db, pools.sid, pools.alex.id, "Groceries", 60_000, category_ids=[cats["groceries"]])
     goals.set_aside(db, pools.alex_only, pools.alex.id, pools.lisbon, 50_000, TODAY)

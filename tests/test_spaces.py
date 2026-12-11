@@ -125,6 +125,31 @@ def test_an_invite_is_emailed_through_resend_with_escaped_names(api):
     assert api.call(api.alex, "POST", api.sp() + "/invites", {"email": "kim@example.com"}).json()["emailed"] is False
 
 
+def test_invite_emails_are_limited_per_inviter_and_per_address(api):
+    from piglet.mailer import Mailer
+    from piglet.server import INVITE_EMAILS_PER_ADDRESS_PER_DAY, INVITE_EMAILS_PER_DAY
+    sent = []
+
+    def resend(request):
+        sent.append(json.loads(request.content)["to"][0])
+        return httpx2.Response(200, json={"id": "em_1"})
+    api.svc.mailer = Mailer("re_test", "Piglet <piglet@example.com>", "piglet-invite",
+                            http=httpx2.Client(transport=httpx2.MockTransport(resend)))
+    # Revoking and inviting the same address again stops after a few emails.
+    for _ in range(INVITE_EMAILS_PER_ADDRESS_PER_DAY):
+        r = api.call(api.alex, "POST", api.sp() + "/invites", {"email": "pat@example.com"})
+        assert r.status_code == 200 and r.json()["emailed"] is True
+        assert api.call(api.alex, "DELETE", api.sp() + f"/invites/{r.json()['invite_id']}", {}).status_code == 200
+    r = api.call(api.alex, "POST", api.sp() + "/invites", {"email": "PAT@example.com"})
+    assert r.status_code == 429 and "tomorrow" in r.json()["error"]
+    # And one person can email only so many addresses a day.
+    for i in range(INVITE_EMAILS_PER_DAY - INVITE_EMAILS_PER_ADDRESS_PER_DAY):
+        assert api.call(api.alex, "POST", api.sp() + "/invites", {"email": f"p{i}@example.com"}).status_code == 200
+    assert api.call(api.alex, "POST", api.sp() + "/invites", {"email": "one.more@example.com"}).status_code == 429
+    assert len(sent) == INVITE_EMAILS_PER_DAY
+    assert api.db.execute("SELECT count(*) FROM invites WHERE email = 'one.more@example.com'").fetchone()[0] == 0
+
+
 def test_revoked_invite_cant_be_used(api):
     pat = create_user(api.db, "pat@example.com", "Pat")
     inv = api.call(api.alex, "POST", api.sp() + "/invites", {"email": "pat@example.com"}).json()["invite_id"]
@@ -217,6 +242,20 @@ def test_removing_a_member_deletes_their_banks_and_private_things(api):
     assert scope_for(db, Audience(api.sid, a.id)).account_ids == {api.account_id("joint"), api.account_id("a-card")}
     # Sam isn't allowlisted and has no other space: she's signed out.
     assert api.call(s, "GET", "/app/api/me").status_code == 401
+
+
+def test_invites_a_removed_owner_sent_end_with_their_membership(api):
+    db, a, s = api.db, api.alex, api.sam
+    from piglet.spaces import accept_invites_for, pending_invites_for
+    set_role(db, api.sid, a.id, s.id, "owner")
+    theirs = invite(db, api.sid, s.id, "sam.other@example.com")
+    ours = invite(db, api.sid, a.id, "pat@example.com")
+    purge.remove_member(db, api.provider, api.box, api.sid, a.id, s.id)
+    revoked = {r["id"]: r["revoked_at"] for r in db.execute("SELECT id, revoked_at FROM invites")}
+    assert revoked[theirs] is not None and revoked[ours] is None
+    assert pending_invites_for(db, "sam.other@example.com") == []
+    other = create_user(db, "sam.other@example.com", "Sam again")
+    assert accept_invites_for(db, other) == []
 
 
 def test_leaving_unpairs_transfers_into_the_leavers_accounts(api):

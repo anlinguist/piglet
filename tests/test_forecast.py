@@ -121,7 +121,7 @@ def test_one_paycheck_whose_bank_name_changed_counts_once(home):
     assert incomes[:2] == [("2026-10-15", "Writer Inc Payroll"), ("2026-10-30", "Writer Inc Payroll")]
 
 
-def test_what_people_tell_piglet_changes_the_forecast(home):
+def test_what_people_tell_piglet_changes_the_forecast(home, frozen_today):
     """expected.py: a paycheck's new amount over a stretch, and money on a day, proposed by Piglet and
     accepted by a member; private ones stay with their person."""
     from piglet import expected, proposals
@@ -224,3 +224,23 @@ def test_a_card_is_paid_on_the_day_they_like(home):
     assert f["card_payment_days"][0]["day"] == 15
     with pytest.raises(ToolError, match="not found"):
         tools.dispatch("propose_card_payment_day", {"account_id": home.account_id("a-card"), "day": 15})
+
+
+def test_each_audience_has_its_own_cap_on_expected_money(home):
+    """expected.create: a person's private entries, which nobody else can see or clear, don't use
+    up the space's room, and the space's don't use up theirs."""
+    from piglet import expected
+    db = home.db
+    spec = {"kind": "one_time", "label": "Bonus", "source_key": None, "amount_minor": 100,
+            "starts": "2026-11-02", "ends": None}
+    alex_own = Audience(home.sid, home.alex.id)
+    for _ in range(expected.MAX_ACTIVE):
+        expected.create(db, alex_own, home.alex.id, spec)
+    with pytest.raises(expected.ExpectedError, match="at most"):
+        expected.create(db, alex_own, home.alex.id, spec)
+    # The space and Sam still have room.
+    for _ in range(expected.MAX_ACTIVE):
+        expected.create(db, Audience(home.sid), home.sam.id, spec)
+    with pytest.raises(expected.ExpectedError, match="at most"):
+        expected.create(db, Audience(home.sid), home.sam.id, spec)
+    expected.create(db, Audience(home.sid, home.sam.id), home.sam.id, spec)

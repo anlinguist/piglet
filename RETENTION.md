@@ -36,9 +36,10 @@ responsible for a deployment) owns this policy.
 | Name, email address, photo, Google account id | While the account exists | Deleted when the account is deleted. The user record is anonymized ("Former member") so shared messages keep their place (`purge.delete_account`) |
 | Access list entries (email, level, when added, the operator's note) | Until the operator removes them (`piglet-admin access remove`), or that person deletes their account | Deleted (`access.revoke`, `purge.delete_account`). These are operator records, not space data. Removing one signs the person out on their next request unless something else admits them (a space, an invite, `ALLOWED_EMAILS`, open demos); their demo, if any, is not deleted then but swept 30 days after they last used it, as below |
 | Passkeys and push notification addresses | Until removed, or the account is deleted | Deleted. Push addresses that the push service reports as gone are deleted automatically (`webpush.py`) |
-| Sign-in sessions | 90 days after last use | Deleted after they expire (`retention.sweep`) |
+| Sign-in sessions | 90 days after sign-in | Deleted after they expire (`retention.sweep`). Removing your last passkey deletes your other sessions at once (`passkeys.remove`) |
 | Invitations that were never accepted | 90 days after they expire | Deleted (`retention.sweep`). The invited address is stored only on the invitation; its audit event records the invitation's id, not the address (`spaces.invite`) |
 | Webhook records, sync history, AI usage counters | 90 days | Deleted (`retention.sweep`) |
+| Plaid's webhook verification keys (public keys) | Until 90 days after Plaid says they expired | Deleted (`retention.sweep`) |
 | Audit events (who changed what in a space) | While the space exists | Deleted with the space. Email addresses in them are removed when that person deletes their account; invitations are recorded by id, so an invited address isn't kept here |
 | Server logs (no bank data, no tokens) | About 4 weeks | Deleted by the system journal, which is set to keep 4 weeks in weekly files (`infra/upkeep-vm.sh`, applied on every deploy) |
 | Backups (daily disk snapshots) | 14 days | Deleted automatically by the snapshot schedule, even after the disk itself is deleted (`infra/setup.sh`, `apply-retention-policy`) |

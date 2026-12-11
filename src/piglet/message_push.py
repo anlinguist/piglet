@@ -6,6 +6,10 @@ when someone posts. Everyone the thread is for (its audience: everyone in the sp
 person in a private thread) gets the start of the message, opening that conversation, except
 whoever wrote it and anyone with the app open in that space right now (a live stream in the
 ``Hub``), who sees it arrive anyway. A message with only files previews as "📎 receipt.pdf". Weekly summaries and alerts are pushed by proactive.py.
+
+People's messages are coalesced: each person hears about someone's messages in a conversation
+at most once a minute (``COALESCE_SECONDS``); the push opens the conversation, where the rest
+are waiting. Piglet's replies are one per turn and always pushed.
 """
 
 from __future__ import annotations
@@ -13,6 +17,9 @@ from __future__ import annotations
 import asyncio
 import logging
 import sqlite3
+import threading
+import time
+from collections.abc import Callable
 from pathlib import Path
 
 import anyio
@@ -26,13 +33,33 @@ from .webpush import WebPush, is_stand_in
 
 logger = logging.getLogger(__name__)
 
+COALESCE_SECONDS = 60  # one push per person, conversation and minute for people's messages
+_MAX_RECENT = 10_000   # remembered (person, conversation) pairs before old ones are dropped
+
 
 class MessagePush:
-    def __init__(self, db_path: str | Path, hub: Hub, push: WebPush) -> None:
+    def __init__(self, db_path: str | Path, hub: Hub, push: WebPush,
+                 clock: Callable[[], float] = time.monotonic) -> None:
         self._db_path = db_path
         self._hub = hub
         self._push = push
         self._tasks: set[asyncio.Task] = set()
+        self._clock = clock
+        self._recent: dict[tuple[str, str], float] = {}  # (user, thread) -> when last pushed a person's message
+        self._lock = threading.Lock()  # sends run in worker threads
+
+    def _coalesced(self, user_id: str, thread_id: str) -> bool:
+        """True if ``user_id`` heard about a person's message in this thread within the window;
+        otherwise remembers that they are hearing about one now."""
+        t = self._clock()
+        with self._lock:
+            last = self._recent.get((user_id, thread_id))
+            if last is not None and t - last < COALESCE_SECONDS:
+                return True
+            if len(self._recent) >= _MAX_RECENT:
+                self._recent = {k: v for k, v in self._recent.items() if t - v < COALESCE_SECONDS}
+            self._recent[(user_id, thread_id)] = t
+            return False
 
     def on_turn_finished(self, turn: Turn) -> None:
         message_id = (turn.result or {}).get("message_id")
@@ -84,6 +111,8 @@ class MessagePush:
         sent = []
         for uid in users:
             if uid in watching or uid == row["author_user_id"] or is_stand_in(db, uid):
+                continue
+            if row["author_kind"] == "user" and self._coalesced(uid, thread_id):
                 continue
             n_spaces = db.execute("SELECT count(*) FROM memberships WHERE user_id = ?", (uid,)).fetchone()[0]
             title = sender + (f" · {topic[:40]}" if topic else "") + (f" · {row['space']}" if n_spaces > 1 else "")

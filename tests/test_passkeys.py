@@ -346,3 +346,37 @@ def test_uploading_a_file_needs_the_app_unlocked(env):  # noqa: F811
                              headers={"content-type": "application/octet-stream"})
             return r.status_code, r.json().get("code")
     assert anyio.run(go) == (403, "locked")
+
+
+def test_removing_the_last_passkey_signs_out_the_other_sessions(env):  # noqa: F811
+    """With no passkey left, any session could set up a first one; so after the last one goes,
+    only the session that removed it (and new Google sign-ins) can."""
+    clock, authn = with_passkeys(env)
+    fresh = Authenticator("piglet.test", BASE)
+    second = Authenticator("piglet.test", BASE)
+
+    async def go():
+        async with env.client_for(env.alex.id) as mine, env.client_for(env.alex.id) as other:
+            async def post(c, path, body=None):
+                return await c.post(path, content=json.dumps(body or {}), headers={"content-type": "application/json"})
+            opts = (await post(mine, "/app/api/passkeys/register/options")).json()["options"]
+            await post(mine, "/app/api/passkeys/register", {"credential": authn.create(opts)})
+            opts = (await post(mine, "/app/api/passkeys/register/options")).json()["options"]
+            await post(mine, "/app/api/passkeys/register", {"credential": second.create(opts)})
+            # Removing one of two leaves the other session signed in (locked, as before).
+            r = await mine.delete(f"/app/api/passkeys/{b64u(second.cred_id)}", headers={"content-type": "application/json"})
+            assert r.status_code == 200
+            assert (await other.get("/app/api/passkeys")).status_code == 200
+            o = (await post(mine, "/app/api/passkeys/auth/options")).json()["options"]
+            await post(mine, "/app/api/passkeys/auth", {"credential": authn.get(o)})
+            r = await mine.delete(f"/app/api/passkeys/{b64u(authn.cred_id)}", headers={"content-type": "application/json"})
+            assert r.status_code == 200
+            # The other session is gone: it can't set up a passkey of its own.
+            assert (await other.get("/app/api/passkeys")).status_code == 401
+            assert (await post(other, "/app/api/passkeys/register/options")).status_code == 401
+            # The session that removed it carries on and can set up a new one.
+            opts = (await post(mine, "/app/api/passkeys/register/options")).json()["options"]
+            assert (await post(mine, "/app/api/passkeys/register",
+                               {"credential": fresh.create(opts)})).status_code == 200
+            assert (await mine.get("/app/api/me")).status_code == 200
+    anyio.run(go)

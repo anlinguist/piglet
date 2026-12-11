@@ -1,0 +1,47 @@
+[Unit]
+Description=Piglet (shared-finances agent over Plaid)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=piglet
+Group=piglet
+EnvironmentFile=/etc/piglet/env
+WorkingDirectory=/opt/piglet/current
+ExecStart=/opt/piglet/current/.venv/bin/piglet-server
+Restart=on-failure
+RestartSec=5
+UMask=0077
+
+# e2-micro has 1 GB. MemoryHigh throttles and reclaims first; MemoryMax kills only Piglet.
+MemoryHigh=500M
+MemoryMax=650M
+TasksMax=64
+
+# Hardening
+NoNewPrivileges=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectSystem=strict
+ProtectHome=yes
+ReadWritePaths=/var/lib/piglet
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictSUIDSGID=yes
+RestrictRealtime=yes
+RestrictNamespaces=yes
+LockPersonality=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+CapabilityBoundingSet=
+AmbientCapabilities=
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged
+
+[Install]
+WantedBy=multi-user.target

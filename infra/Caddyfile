@@ -1,0 +1,30 @@
+# Installed by render-caddy.sh, which fills in the domain placeholder and turns the TLS
+# placeholder into a `tls` line when a Cloudflare Origin cert exists in /etc/caddy/certs
+# (Cloudflare proxy, SSL Full strict); otherwise Caddy's automatic HTTPS is used.
+# No access `log` directive on purpose: /app/auth/google/callback carries OAuth codes and
+# state in the query string.
+
+__DOMAIN__ {
+	__TLS__
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options nosniff
+		Referrer-Policy no-referrer
+		X-Frame-Options DENY
+		-Server
+	}
+
+	# No `encode`: compression would buffer streamed replies and live events.
+	@piglet path / /app /app/* /plaid/webhook /healthz
+	handle @piglet {
+		reverse_proxy 127.0.0.1:8002 {
+			flush_interval -1
+			stream_close_delay 5m
+		}
+	}
+
+	# Anything else goes to the home page.
+	handle {
+		redir * / 302
+	}
+}

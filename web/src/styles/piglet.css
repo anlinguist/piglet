@@ -1,0 +1,399 @@
+/* Text size follows the iPhone's Settings > Display & Brightness > Text Size (Dynamic Type):
+   -apple-system-body is 17px at the default size, like iMessage, and every rem scales with it.
+   iOS only (on macOS Safari it would be 13px); other browsers keep their own default. */
+@supports (font: -apple-system-body) and (-webkit-touch-callout: none) {
+  html { font: -apple-system-body; }
+}
+html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
+@supports not ((font: -apple-system-body) and (-webkit-touch-callout: none)) {
+  html { font-size: 106.25%; } /* 17px with the browser default, matching iOS */
+}
+/* Conversation text reads like iMessage: the proportional system font, not DM Mono. */
+.chat-text, .chat-text .prose { font-family: var(--font); letter-spacing: normal; }
+/* Settings: system font like iOS Settings; section labels stay in DM Mono. */
+.settings { font-family: var(--font); letter-spacing: normal; }
+.settings-group > * + * { border-top: 1px solid var(--border); }
+
+/* Piglet-specific additions on top of globals.css. */
+html, body, #root { height: 100%; }
+/* No iOS tap-highlight flash: Piglet gives its own press feedback (bubbles shrink/lift). */
+html { -webkit-tap-highlight-color: transparent; }
+body { overscroll-behavior: none; }
+
+/* The page itself never scrolls; only the chat feed does. The shell is a fixed frame that
+   tracks the *visual* viewport (lib/viewport.ts sets --vv-h / --vv-top): when the iOS
+   keyboard opens, iOS shifts the visual viewport instead of resizing the page, and the
+   frame follows it, so the header stays put and the composer sits on the keyboard. */
+html, body { overflow: hidden; }
+.app-shell {
+  position: fixed;
+  left: 0; right: 0; top: 0;
+  height: var(--vv-h, 100dvh);
+  transform: translateY(var(--vv-top, 0px));
+  display: flex;
+  flex-direction: column;
+  /* Top/bottom safe areas are handled by each screen (the chat header and
+     composer pad themselves so the feed can scroll edge to edge). */
+  padding-left: env(safe-area-inset-left);
+  padding-right: env(safe-area-inset-right);
+  background: var(--bg);
+}
+
+.piglet-logo { color: var(--brand); }
+.logo-tile .piglet-logo { color: var(--bg); } /* cream mark on the brand tile */
+
+/* "Thinking" state: a little waddle. */
+@keyframes piglet-waddle {
+  0%, 100% { transform: rotate(0); }
+  25% { transform: rotate(-7deg) translateY(-4%); }
+  75% { transform: rotate(7deg) translateY(-4%); }
+}
+.piglet-logo.is-thinking { animation: piglet-waddle 0.8s var(--transition) infinite; transform-origin: 50% 85%; }
+@media (prefers-reduced-motion: reduce) { .piglet-logo.is-thinking { animation: none; } }
+
+/* Piglet's colors: cream surfaces with a plum/rose brand. */
+:root {
+  --brand: #7a2e45; --brand-hover: #5f2236; --brand-subtle: rgba(122, 46, 69, 0.07);
+  --accent: #a8455f; --accent-hover: #8a3650; --accent-subtle: rgba(168, 69, 95, 0.09);
+  --gold: #a7823f; --gold-ink: #7f6128; --gold-subtle: rgba(167, 130, 63, 0.1); --gold-edge: rgba(167, 130, 63, 0.32);
+  --msg-user-bg: #a8455f; --msg-user-text: #ffffff;
+  --btn-approve-bg: #7a2e45; --btn-approve-text: #ffffff;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #141112; --bg-surface: #1e1a1b; --bg-elevated: #2a2426; --bg-inset: #0d0b0c;
+    --brand: #f0b7c5; --brand-hover: #f7d0da; --brand-subtle: rgba(240, 183, 197, 0.08);
+    --accent: #f0b7c5; --accent-hover: #f7d0da; --accent-subtle: rgba(240, 183, 197, 0.1);
+    --gold: #cfae6c; --gold-ink: #dcbd7e; --gold-subtle: rgba(207, 174, 108, 0.09); --gold-edge: rgba(207, 174, 108, 0.3);
+    --msg-user-bg: #8a3650; --msg-user-text: #ffffff;
+    --btn-approve-bg: #f0b7c5; --btn-approve-text: #2a1118;
+  }
+}
+
+.panel {
+  background: var(--bg-surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-sm);
+  padding: 16px;
+}
+
+/* Bottom sheets on iPhone: drags on the dimmed backdrop or the sheet must never
+   scroll the chat behind it, and the sheet body scrolls on its own. */
+html, body { overscroll-behavior: none; }
+.modal-overlay { touch-action: none; }
+.modal { touch-action: none; }
+.modal-body { touch-action: pan-y; overscroll-behavior: contain; }
+/* Sheets live in the shell, which shrinks to the visible area when the keyboard opens, but
+   85vh is the whole screen: cap them at what's actually visible so a focused field isn't
+   pushed off the top. */
+.modal { max-height: min(85vh, calc(var(--vv-h, 100dvh) - 16px)); }
+.sheet-handle {
+  width: 40px; height: 5px; border-radius: 999px; background: var(--border-strong);
+  margin: 8px auto 0; flex-shrink: 0;
+}
+
+/* Charts. Categorical order validated with the dataviz validator
+   against the surfaces: light #fafaf8 and dark #1b1d1c (all checks pass; light
+   contrast WARN is relieved by tooltips, legend and the "Show data" table). A single
+   series uses --accent. */
+:root {
+  --chart-1: #2a78d6; --chart-2: #eb6834; --chart-3: #1baf7a; --chart-4: #eda100;
+  --chart-5: #e87ba4; --chart-6: #008300; --chart-7: #4a3aa7; --chart-8: #e34948;
+  --chart-grid: rgba(10, 15, 12, 0.08);
+}
+@media (prefers-color-scheme: dark) {
+  :root:not(.light) {
+    --chart-1: #3987e5; --chart-2: #d95926; --chart-3: #199e70; --chart-4: #c98500;
+    --chart-5: #d55181; --chart-6: #008300; --chart-7: #9085e9; --chart-8: #e66767;
+    --chart-grid: rgba(255, 255, 255, 0.10);
+  }
+}
+:root.dark {
+  --chart-1: #3987e5; --chart-2: #d95926; --chart-3: #199e70; --chart-4: #c98500;
+  --chart-5: #d55181; --chart-6: #008300; --chart-7: #9085e9; --chart-8: #e66767;
+  --chart-grid: rgba(255, 255, 255, 0.10);
+}
+@keyframes chart-bar-grow { from { transform: scaleY(0); } to { transform: scaleY(1); } }
+@keyframes chart-draw { to { stroke-dashoffset: 0; } }
+@keyframes chart-fade-in { from { opacity: 0; } to { opacity: var(--chart-fade-to, 1); } }
+@keyframes chart-rise { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+.chart-bar { transform-box: fill-box; transform-origin: 50% 100%; animation: chart-bar-grow 0.5s cubic-bezier(0.2, 0.7, 0.3, 1) both; }
+.chart-line { stroke-dasharray: 1; stroke-dashoffset: 1; animation: chart-draw 0.7s ease-out both; }
+.chart-fade { animation: chart-fade-in 0.5s ease-out both; }
+.chart-rise { animation: chart-rise 0.45s cubic-bezier(0.2, 0.7, 0.3, 1) both; }
+
+/* Message context menu. On touch devices the bubble stays selectable so iOS's own
+   long-press (and its haptic tick) still happens, but the native callout is off and the
+   selection highlight is invisible: useLongPress clears the selection the moment it
+   starts and opens the message menu instead. "Select text" offers real selection. */
+@media (hover: none) {
+  .msg-press { -webkit-user-select: text; user-select: text; -webkit-touch-callout: none; }
+  .msg-press ::selection, .msg-press::selection { background: transparent; color: inherit; }
+}
+.selectable { -webkit-user-select: text; user-select: text; -webkit-touch-callout: default; }
+.msg-press { transition: transform 0.15s ease; }
+.msg-press:active { transform: scale(0.985); }
+/* While the menu is open nothing on the page is selectable: when the finger lifts, iOS
+   tries to finish its selection gesture and would otherwise land on the nearest
+   selectable text (drawing handles / the Copy bar). The Select-text sheet opts back in. */
+html.msg-menu-open, html.msg-menu-open *,
+html.reorder-lock, html.reorder-lock * { -webkit-user-select: none !important; user-select: none !important; }
+html.msg-menu-open .selectable, html.msg-menu-open .selectable * { -webkit-user-select: text !important; user-select: text !important; }
+.msg-lifted {
+  position: relative; z-index: 60;
+  animation: msg-lift 0.32s cubic-bezier(0.2, 0.9, 0.25, 1.15) forwards;
+}
+@keyframes msg-lift {
+  0% { transform: scale(0.985); filter: drop-shadow(0 0 0 rgba(0, 0, 0, 0)); }
+  100% { transform: scale(1.035); filter: drop-shadow(0 14px 28px rgba(0, 0, 0, 0.22)); }
+}
+.msg-menu-backdrop {
+  position: fixed; inset: 0; z-index: 55;
+  background: rgba(10, 15, 12, 0.18);
+  -webkit-backdrop-filter: blur(8px) saturate(120%); backdrop-filter: blur(8px) saturate(120%);
+  animation: modal-fade-in 0.2s ease-out both;
+}
+.msg-menu {
+  position: fixed; z-index: 61; min-width: 210px; overflow: hidden;
+  border-radius: 14px; border: 1px solid var(--border);
+  background: color-mix(in srgb, var(--bg-surface) 92%, transparent);
+  -webkit-backdrop-filter: blur(20px); backdrop-filter: blur(20px);
+  box-shadow: var(--shadow-lg);
+  animation: msg-menu-in 0.26s cubic-bezier(0.2, 0.9, 0.25, 1.1) both;
+}
+/* Long-press peek at a chat from the coach log: preview card + menu, centered. */
+.thread-peek {
+  position: fixed; inset: 0; z-index: 61; display: flex; flex-direction: column;
+  align-items: center; justify-content: center; gap: 10px;
+  padding: max(16px, env(safe-area-inset-top)) 16px max(16px, env(safe-area-inset-bottom));
+}
+.thread-peek-card {
+  display: block; width: 100%; max-width: 30rem; overflow: hidden; text-align: left;
+  border-radius: 16px; border: 1px solid var(--border); background: var(--bg-surface);
+  box-shadow: var(--shadow-lg);
+  animation: msg-menu-in 0.28s cubic-bezier(0.2, 0.9, 0.25, 1.1) both; transform-origin: center bottom;
+}
+.thread-peek-menu { position: static; width: 100%; max-width: 30rem; transform-origin: center top; }
+.msg-menu > button + button { border-top: 1px solid var(--border); }
+@keyframes msg-menu-in { from { opacity: 0; transform: scale(0.6); } to { opacity: 1; transform: scale(1); } }
+/* A small card at the top, above sheets (which cover the bottom of the screen), sized to its
+   text and never wider than the screen minus the gutters. */
+.piglet-toast {
+  position: fixed; left: 50%; top: calc(env(safe-area-inset-top) + 12px); z-index: 70;
+  width: max-content; max-width: calc(100vw - 32px); transform: translateX(-50%);
+  padding: 10px 14px; border-radius: var(--radius-lg, 12px); border: 1px solid var(--border-strong);
+  background: var(--bg-elevated); color: var(--text); font-size: 0.8235rem; line-height: 1.35;
+  text-align: center; box-shadow: var(--shadow-md); pointer-events: none;
+  animation: toast-in 2.6s ease both;
+}
+@keyframes toast-in {
+  0% { opacity: 0; transform: translate(-50%, -8px); } 8%, 85% { opacity: 1; transform: translate(-50%, 0); }
+  100% { opacity: 0; transform: translate(-50%, 0); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .msg-lifted, .msg-menu, .msg-menu-backdrop, .piglet-toast { animation-duration: 0.01ms; }
+}
+
+/* Home's piggy banks rearrange by long-press and drag (hooks/useGridReorder.ts). On touch screens a
+   tile's text stays selectable (no callout, invisible highlight) so iOS's own long-press selection
+   gives the haptic tick, as messages do; the hook clears it and lifts the tile. A lifted one floats with a shadow
+   (which fades as it lands) while the others slide aside to make room. */
+.pig-tile {
+  -webkit-user-select: none; user-select: none; -webkit-touch-callout: none;
+  transition-property: transform, box-shadow; transition-duration: 160ms, 240ms;
+}
+[data-reordering] > [data-reorder-id] { transition: transform 220ms cubic-bezier(0.2, 0.9, 0.25, 1); }
+[data-reordering] > [data-lifted] { transition: none; cursor: grabbing; }
+[data-lifted] > .pig-tile {
+  transform: none; border-color: var(--border-strong);
+  box-shadow: 0 18px 36px -14px rgba(0, 0, 0, 0.45), 0 4px 12px -6px rgba(0, 0, 0, 0.25);
+}
+@media (prefers-reduced-motion: reduce) {
+  [data-reordering] > [data-reorder-id] { transition: none; }
+  .pig-tile { transition: none; }
+}
+
+/* Keyboard open (lib/viewport.ts): the home indicator is under the keyboard, so the
+   composer doesn't need its safe-area padding. Layout is otherwise left to iOS. */
+html.kb-open .composer-bar { padding-bottom: 4px; }
+/* Typing: give the feed the room; the pinned plan cards come back when the keyboard closes. */
+html.kb-open .coach-pins { display: none; }
+/* Typing: fade the suggestions out without changing layout (removing them made the
+   centered empty state jump while the keyboard animated). */
+.chat-suggestions { transition: opacity 0.2s ease; }
+html.kb-open .chat-suggestions { opacity: 0; pointer-events: none; }
+.empty-hero { transform: translateY(var(--hero-shift, 0px)); transition: transform 0.28s cubic-bezier(0.2, 0.8, 0.2, 1); }
+html.kb-open .empty-hero { transform: none; }
+/* The expanded week: a drawer that slides down over the feed while everything else dims. */
+.week-dim { position: fixed; inset: 0; z-index: 45; background: rgba(0, 0, 0, 0.45);
+  opacity: 0; pointer-events: none; transition: opacity 0.22s ease; }
+.week-dim--open { opacity: 1; pointer-events: auto; }
+.week-drawer {
+  display: grid; grid-template-rows: 0fr; visibility: hidden;
+  /* closing: the card's rounded bottom rides up with the edge */
+  transition: grid-template-rows 0.3s cubic-bezier(0.4, 0, 0.2, 1), visibility 0s linear 0.3s;
+}
+.week-drawer--open { grid-template-rows: 1fr; visibility: visible;
+  transition: grid-template-rows 0.32s cubic-bezier(0.2, 0.8, 0.2, 1), visibility 0s; }
+/* A session's details open accordion-style under its line. */
+.session-detail { display: grid; grid-template-rows: 0fr; opacity: 0;
+  transition: grid-template-rows 0.22s cubic-bezier(0.2, 0.8, 0.2, 1), opacity 0.15s ease; }
+.session-detail--open { grid-template-rows: 1fr; opacity: 1; }
+@media (prefers-reduced-motion: reduce) { .week-drawer, .week-dim, .session-detail { transition: none; } }
+
+/* Conversation loading: fade in after a beat so very quick loads don't flash it. */
+.chat-loading { animation: modal-fade-in 0.2s ease-out 0.1s both; }
+
+/* The passkey sheet opens over other sheets (e.g. Settings → Connect a bank). */
+.passkey-overlay { z-index: 65; }
+.confirm-overlay { z-index: 60; }  /* over Settings, under the passkey sheet it may open */
+
+/* The piggy bank detail sheet's pig (components/log/PiggyBanks.tsx PigSide animated). */
+.pig-bob { animation: pig-bob 3.2s ease-in-out infinite; transform-origin: 50% 90%; }
+@keyframes pig-bob { 0%, 100% { transform: translateY(0) rotate(0); } 50% { transform: translateY(-2px) rotate(-1.2deg); } }
+.pig-wave { animation: pig-wave 2.4s linear infinite; }
+@keyframes pig-wave { to { transform: translateX(-50px); } }
+.pig-tail { animation: pig-tail 1.6s ease-in-out infinite; transform-origin: 14px 33px; transform-box: view-box; }
+@keyframes pig-tail { 0%, 100% { transform: rotate(0); } 50% { transform: rotate(-14deg); } }
+.pig-coin { animation: pig-coin 1.1s cubic-bezier(.5,0,.8,.4) .5s both; }
+@keyframes pig-coin {
+  0% { transform: translateY(-14px); opacity: 0; }
+  20% { opacity: 1; }
+  80% { transform: translateY(26px); opacity: 1; }
+  100% { transform: translateY(30px); opacity: 0; }
+}
+/* The monthly recap (components/log/RecapScreen.tsx): a happy wiggle under budget, a wobble over. */
+.pig-wiggle { animation: pig-wiggle 1.4s ease-in-out .5s 2 both; transform-origin: 50% 85%; }
+@keyframes pig-wiggle {
+  0%, 100% { transform: rotate(0); } 15% { transform: rotate(-6deg); } 30% { transform: rotate(5deg); }
+  45% { transform: rotate(-4deg); } 60% { transform: rotate(3deg); } 75% { transform: rotate(-1deg); }
+}
+.pig-wobble { animation: pig-wobble .9s ease-in-out .5s 2 both; transform-origin: 50% 90%; }
+@keyframes pig-wobble {
+  0%, 100% { transform: translateX(0) rotate(0); } 20% { transform: translateX(-5px) rotate(-3deg); }
+  40% { transform: translateX(4px) rotate(2deg); } 60% { transform: translateX(-3px) rotate(-1deg); }
+  80% { transform: translateX(2px) rotate(0); }
+}
+.recap-screen {
+  position: fixed; inset: 0; z-index: 80; display: flex; flex-direction: column; background: var(--background);
+  padding: max(16px, env(safe-area-inset-top)) 20px max(20px, env(safe-area-inset-bottom));
+  animation: modal-fade-in 0.2s ease-out both;
+}
+@media (prefers-reduced-motion: reduce) {
+  .pig-wiggle, .pig-wobble { animation: none; }
+  .pig-bob, .pig-wave, .pig-tail { animation: none; }
+  .pig-coin { display: none; }
+}
+
+/* The app lock (components/LockScreen.tsx): opaque, over everything, sheets included. */
+.lock-screen {
+  position: fixed; inset: 0; z-index: 100;
+  display: flex; flex-direction: column; align-items: center; justify-content: center;
+  padding: 24px; text-align: center; background: var(--background);
+}
+
+/* iOS zooms the whole page in when a field under 16px is focused, and doesn't zoom back out.
+   Keep every field at 16px or more on iOS (index.html's maximum-scale=1 is the second guard;
+   pinch zoom still works). */
+@supports (-webkit-touch-callout: none) {
+  input, select, textarea { font-size: max(16px, 1em) !important; }
+}
+
+/* No pinch or double-tap zoom anywhere (lib/viewport.ts preventZoom); scrolling still works. */
+html, body { touch-action: pan-x pan-y; }
+
+/* A pig's level slides to a new value (PigSide); none with reduced motion. */
+.pig-level { transition: transform 0.55s cubic-bezier(0.2, 0.8, 0.2, 1); }
+@media (prefers-reduced-motion: reduce) { .pig-level { transition: none; } }
+
+@media (hover: none) {
+  .pig-tile { -webkit-user-select: text; user-select: text; -webkit-touch-callout: none; }
+  .pig-tile ::selection, .pig-tile::selection { background: transparent; color: inherit; }
+}
+
+/* Attachments (components/chat/Attachments.tsx): tiles press like bubbles; photos open full screen. */
+.att-tile { transition: transform 0.15s var(--transition), opacity 0.15s; }
+.att-tile:active { transform: scale(0.97); opacity: 0.9; }
+.att-tile:focus-visible, .att-viewer-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.att-viewer {
+  position: fixed; inset: 0; z-index: 80;
+  display: flex; flex-direction: column;
+  background: rgba(10, 6, 8, 0.96); color: #fff;
+  padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+  animation: modal-fade-in 0.18s ease-out;
+  touch-action: none;
+}
+.att-viewer-bar { display: flex; align-items: center; gap: 8px; padding: 8px 10px; }
+.att-viewer-btn {
+  display: flex; align-items: center; justify-content: center; flex-shrink: 0;
+  width: 40px; height: 40px; border-radius: 999px; color: #fff; background: rgba(255, 255, 255, 0.12);
+}
+.att-viewer-btn:hover { background: rgba(255, 255, 255, 0.2); }
+.att-viewer-stage { flex: 1; min-height: 0; display: flex; align-items: center; justify-content: center; padding: 8px 12px 20px; overflow: hidden; }
+.att-viewer-stage.is-zoomed { display: block; overflow: auto; padding: 0; touch-action: pan-x pan-y; }
+.att-viewer-img { max-width: 100%; max-height: 100%; object-fit: contain; cursor: zoom-in; border-radius: 4px; animation: att-pop 0.2s var(--transition); }
+.att-viewer-img.is-zoomed { max-width: none; max-height: none; cursor: zoom-out; border-radius: 0; animation: none; }
+.att-viewer-prev, .att-viewer-next { position: absolute; top: 50%; transform: translateY(-50%); }
+.att-viewer-prev { left: max(10px, env(safe-area-inset-left)); }
+.att-viewer-next { right: max(10px, env(safe-area-inset-right)); }
+@keyframes att-pop { from { transform: scale(0.96); opacity: 0; } to { transform: none; opacity: 1; } }
+@media (prefers-reduced-motion: reduce) {
+  .att-viewer, .att-viewer-img { animation: none; }
+  .att-tile { transition: none; }
+  .att-tile:active { transform: none; }
+}
+
+/* Goals in the home grid: a tinted card (a soft rose with a rose border) sets them apart from
+   budgets' plain card; the badge says which kind ("Saving", "Paying down"). */
+.pig-tile[data-goal] { background: var(--accent-subtle); border-color: color-mix(in oklab, var(--accent) 35%, transparent); }
+.goal-badge { color: var(--accent); background: color-mix(in oklab, var(--accent) 16%, transparent); }
+/* Savings are antique brass: the pig, its card and its sheet, so saving never reads like the rose
+   budgets and pay-downs. Inside, the accent itself turns gold (badge, chart, focus ring). */
+.pig-tile[data-goal="save"], .goal-save {
+  --accent: var(--gold); --accent-subtle: var(--gold-subtle);
+}
+.pig-tile[data-goal="save"] { border-color: var(--gold-edge); }
+
+/* Desktop (hooks/useDesktop.ts, the same 1024px): sheets are centered modals, not bottom sheets.
+   Narrow like the phone sheet they stand in for, all corners rounded, no drag handle; a sheet with
+   a set height keeps it, capped to the window. Settings is wide (modal--wide) with its parts listed. */
+@keyframes modal-pop { from { opacity: 0; transform: translateY(8px) scale(.985); } to { opacity: 1; transform: none; } }
+@keyframes modal-pop-out { from { opacity: 1; transform: none; } to { opacity: 0; transform: translateY(6px) scale(.985); } }
+@media (min-width: 1024px) {
+  .modal-overlay { align-items: center; justify-content: center; padding: 32px; touch-action: auto; }
+  .modal {
+    width: min(520px, 100%); max-height: min(780px, calc(100dvh - 64px)); border-radius: var(--radius-xl);
+    animation: modal-pop .18s cubic-bezier(0.16, 1, 0.3, 1) forwards; touch-action: auto;
+  }
+  .modal[style*="height"] { height: min(720px, calc(100dvh - 64px)) !important; }
+  .modal.modal--wide { width: min(840px, 100%); }
+  .modal.modal--wide[style*="height"] { height: min(660px, calc(100dvh - 64px)) !important; }
+  .modal--exit { animation: modal-pop-out .14s ease-in forwards; }
+  .modal .sheet-handle { display: none; }
+  .modal-header { padding-top: 18px; }
+  /* Things you can click look clickable: tiles lift, quiet rows highlight. */
+  .pig-tile { transition: transform .15s, box-shadow .15s, border-color .15s; }
+  .pig-tile:hover { transform: translateY(-2px); box-shadow: 0 10px 24px -14px rgba(122, 46, 69, .55);
+    border-color: color-mix(in oklab, var(--accent) 35%, var(--border)); }
+}
+
+/* Desktop home and log (screens/Home.tsx): home has the whole width; the composer floats at its foot
+   as a card, and the log (or a conversation) grows up out of it, the composer staying put. */
+@keyframes desk-dim-in { from { opacity: 0; } to { opacity: 1; } }
+@media (min-width: 1024px) {
+  .desk-home .home-scroll { padding-bottom: 150px; }
+  .desk-home .home-attn { bottom: 96px; }
+  .desk-log {
+    position: absolute; z-index: 20; bottom: 14px; left: 50%; transform: translateX(-50%);
+    width: min(760px, calc(100% - 48px)); display: flex; flex-direction: column; overflow: hidden;
+    border: 1px solid var(--border); border-radius: var(--radius-xl); background: var(--bg-surface);
+    box-shadow: 0 12px 34px -16px rgba(0, 0, 0, .35);
+  }
+  .desk-log--open { top: 20px; background: var(--background); box-shadow: 0 30px 70px -20px rgba(0, 0, 0, .45); }
+  .desk-log--alone { top: 20px; box-shadow: none; }
+  .desk-log .composer-bar { border-top: 0; padding-bottom: 8px; }
+  .desk-log--open .composer-bar { border-top: 1px solid var(--border); }
+  .desk-dim { position: absolute; inset: 0; z-index: 19; background: rgba(20, 12, 15, .32); animation: desk-dim-in .25s ease-out both; }
+  .desk-dim--exit { animation: desk-dim-in .2s ease-in reverse both; }
+}

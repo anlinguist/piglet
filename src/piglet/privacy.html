@@ -1,0 +1,168 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Piglet Privacy Policy</title>
+<style>
+  :root { --ink: #22201f; --muted: #6b6461; --line: #e6dfdc; --bg: #fdfbfa; --accent: #c2577a; }
+  @media (prefers-color-scheme: dark) {
+    :root { --ink: #ece7e5; --muted: #a59d9a; --line: #3a3432; --bg: #1a1716; --accent: #e88aa8; }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink);
+         font: 16px/1.55 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+  main { max-width: 720px; margin: 0 auto; padding: 32px 16px 64px; }
+  h1 { font-size: 28px; margin: 0 0 4px; }
+  h2 { font-size: 19px; margin: 32px 0 8px; padding-top: 16px; border-top: 1px solid var(--line); }
+  .meta { color: var(--muted); margin: 0 0 24px; }
+  a { color: var(--accent); }
+  li { margin: 4px 0; }
+  table { border-collapse: collapse; width: 100%; font-size: 15px; }
+  th, td { text-align: left; vertical-align: top; padding: 8px 8px 8px 0; border-bottom: 1px solid var(--line); }
+  th { font-weight: 600; }
+</style>
+</head>
+<body>
+<main>
+<h1>Piglet Privacy Policy</h1>
+<p class="meta">Effective {{version}}</p>
+
+<p>Piglet is an assistant for shared finances. You connect your bank accounts through Plaid,
+and Piglet helps you and the people you share money with understand your spending, budgets
+and bills. This policy explains what Piglet collects, how it's used, who it's shared with,
+how long it's kept, and how to delete it. Questions or requests: {{contact}}.</p>
+
+<p>People with a Google account can also <strong>try a demo</strong> (everyone, or only people the
+operator lets in, depending on how this Piglet is set up): a space of their own filled with
+made-up banks, purchases and a pretend partner. No real bank is connected in a demo, and
+nobody else can see it.</p>
+
+<h2>What Piglet collects</h2>
+<ul>
+  <li><strong>Your Google account basics</strong>: your name, email address, profile photo and
+    Google account id, when you sign in with Google.</li>
+  <li><strong>Bank data, through Plaid</strong>, for the accounts you choose to connect: account
+    names, types and the last digits of account numbers, balances, and transactions (date,
+    amount, merchant and category). For cards and loans: their terms (interest rate, minimum or
+    monthly payment, due date, statement balances and dates, and last payment). For investment accounts you connect:
+    what they hold (each security, shares, price, value and cost basis). Piglet never sees or
+    stores your bank username or password; you enter those in Plaid Link, not in Piglet.</li>
+  <li><strong>What you create in Piglet</strong>: your spaces and who is in them, conversations
+    with Piglet and with the people in your space, budgets, goals, categories, notes, rules and
+    the things Piglet remembers. This includes what you type in a demo space. It also includes
+    how you choose to view your piggy banks (by month, week or pay period) and the order you
+    put them in, and, if you tell
+    Piglet when you're paid, your pay schedule (how often and one payday). Those are yours: other
+    people in your space can't see or change them in the app, though anything you say in a shared
+    conversation is seen by everyone in it.</li>
+  <li><strong>Files you attach</strong> to a message, if you choose to: photos, PDFs and text files
+    such as CSV exports (a receipt, a statement). They're stored with the conversation, encrypted,
+    and seen by the same people as the message: everyone in the space for a shared conversation,
+    only you for a private one.</li>
+  <li><strong>Access</strong>: if the operator lets you in by adding you to Piglet's access list,
+    your email address, whether you can create spaces or only try the demo, when you were added,
+    and any note the operator wrote.</li>
+  <li><strong>Security and device data</strong>: your passkeys' public keys (never your
+    fingerprint or face, which stay on your device), sign-in sessions, and, if you turn on
+    notifications, your device's push address.</li>
+</ul>
+<p>Piglet can read balances and transactions. It cannot move money.</p>
+
+<h2>How it's used</h2>
+<ul>
+  <li>To show your accounts, spending, budgets and bills, to answer your questions, and to
+    send the alerts and summaries you've turned on.</li>
+  <li>To keep your account secure: sign-in, passkey checks before sensitive actions, and
+    preventing abuse.</li>
+</ul>
+<p>Piglet does not sell your data, does not use it for advertising, and does not use it to
+train AI models.</p>
+
+<h2>Who can see it</h2>
+<ul>
+  <li><strong>The people in your space</strong> see the accounts you choose to share with them,
+    and shared conversations. Accounts you mark private, and your private conversations, are
+    visible only to you. You can change an account's visibility at any time.</li>
+  <li><strong>Service providers</strong>, only as needed to run Piglet:
+    <table>
+      <tr><th>Plaid</th><td>Connects your bank and provides your account and transaction data.
+        Plaid's use of your data is covered by the
+        <a href="https://plaid.com/legal/#end-user-privacy-policy" rel="noopener">Plaid End User Privacy Policy</a>.</td></tr>
+      <tr><th>Anthropic</th><td>Provides the AI model behind Piglet's answers. It receives your
+        message, any files you attach to it, and the data Piglet looks up to answer it, including
+        in a demo space (where that data is made up). Under Anthropic's commercial terms it is not used to train models.</td></tr>
+      <tr><th>Google Cloud</th><td>Hosts Piglet's server and database, and provides sign-in.</td></tr>
+      <tr><th>Cloudflare</th><td>Delivers Piglet's web traffic securely.</td></tr>
+      <tr><th>Resend</th><td>Sends invite emails. It receives the invited person's email address,
+        the inviter's name and the space's name.</td></tr>
+      <tr><th>Apple, Google, Microsoft or Mozilla push services</th><td>Deliver notifications, if you turn
+        them on. Notifications carry a short preview only.</td></tr>
+    </table>
+  </li>
+  <li><strong>The law</strong>: Piglet may disclose information if required by law, and only
+    what is required.</li>
+</ul>
+
+<h2>How it's protected</h2>
+<p>All traffic is encrypted with TLS 1.2 or better. Data is encrypted at rest, and the keys
+Piglet uses to reach your bank through Plaid are encrypted again with a separate key. Piglet
+asks for a passkey (Face ID, Touch ID or a security key) before connecting or disconnecting a
+bank and before other sensitive changes. Only the operator can reach the servers, and only
+with multi-factor authentication.</p>
+
+<h2>How long it's kept</h2>
+<ul>
+  <li><strong>Bank data</strong> is kept while the bank is connected. Disconnecting a bank
+    deletes its accounts, balances and transactions from Piglet, the savings and pay-down goals
+    measured on its accounts, the alerts about them, and
+    their rows in the tables and charts Piglet showed, and Piglet tells Plaid to stop sharing
+    that bank's data. Totals over a category or a month that included them stay as they were,
+    and so does what you and Piglet wrote in conversations, until the conversation is deleted.</li>
+  <li><strong>Files you attach</strong> follow their message. A file in a private conversation is
+    deleted when that conversation is, and when you leave the space or delete your account. Files
+    you attach to a shared conversation stay with it, like your messages, until the conversation
+    or the space is deleted. Disconnecting a bank doesn't delete them. A file you add but never
+    send is deleted within about an hour.</li>
+  <li><strong>Leaving a space</strong> deletes the banks you connected there (with the goals
+    measured on them), your private goals and what you set aside for them, your private conversations and memories in it, and how you viewed and ordered its piggy banks. Messages you wrote in
+    shared conversations (and the files you attached to them), and money you set aside for the space's goals, stay with the space. <strong>Deleting a space</strong> deletes everything in it.</li>
+  <li><strong>A demo space</strong> is deleted with everything in it, including your
+    conversations there, when you delete or reset it, when you delete your account, or after
+    30 days without being used.</li>
+  <li><strong>Deleting your account</strong> (Settings, then Delete my account) does all of the
+    above for every space you're in, deletes spaces where you're the only person, and removes
+    your name, email, photo, passkeys, sessions and pay schedule, and your entry on the access list if you
+    have one. Otherwise that entry is kept until the operator removes it. Messages you wrote in shared conversations,
+    and the files you attached to them, stay with that space and are shown as from a former member.</li>
+  <li><strong>Backups</strong> are kept for 14 days, so deleted data is gone from backups
+    within 14 days.</li>
+  <li>Server logs never contain bank data, and are rotated automatically.</li>
+</ul>
+<p>This retention policy is reviewed at least every quarter.</p>
+
+<h2>Your choices and rights</h2>
+<ul>
+  <li>Choose which accounts to connect and who sees each one; disconnect a bank at any time.</li>
+  <li>Delete things Piglet remembers, leave a space, or delete your whole account in the app.</li>
+  <li>Ask for a copy of your data, a correction, or deletion by contacting {{contact}}. Requests
+    are answered within 30 days. Piglet doesn't discriminate against anyone for exercising
+    their privacy rights.</li>
+</ul>
+
+<h2>Children</h2>
+<p>Piglet is not intended for anyone under 18 and doesn't knowingly collect their data.</p>
+
+<h2>Changes</h2>
+<p>If this policy changes in a way that affects how your data is used, Piglet will ask you
+to agree to the new version before you continue. The date at the top shows the current
+version.</p>
+
+<h2>Terms</h2>
+<p>Using Piglet is also covered by the <a href="/app/terms">Terms of Service</a>.</p>
+
+<h2>Contact</h2>
+<p>{{contact}}</p>
+</main>
+</body>
+</html>

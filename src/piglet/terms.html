@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Piglet Terms of Service</title>
+<style>
+  :root { --ink: #22201f; --muted: #6b6461; --line: #e6dfdc; --bg: #fdfbfa; --accent: #c2577a; }
+  @media (prefers-color-scheme: dark) {
+    :root { --ink: #ece7e5; --muted: #a59d9a; --line: #3a3432; --bg: #1a1716; --accent: #e88aa8; }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink);
+         font: 16px/1.55 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+  main { max-width: 720px; margin: 0 auto; padding: 32px 16px 64px; }
+  h1 { font-size: 28px; margin: 0 0 4px; }
+  h2 { font-size: 19px; margin: 32px 0 8px; padding-top: 16px; border-top: 1px solid var(--line); }
+  .meta { color: var(--muted); margin: 0 0 24px; }
+  a { color: var(--accent); }
+  li { margin: 4px 0; }
+  table { border-collapse: collapse; width: 100%; font-size: 15px; }
+  th, td { text-align: left; vertical-align: top; padding: 8px 8px 8px 0; border-bottom: 1px solid var(--line); }
+  th { font-weight: 600; }
+</style>
+</head>
+<body>
+<main>
+<h1>Piglet Terms of Service</h1>
+<p class="meta">Effective {{version}}</p>
+
+<p>These terms are the agreement between you and the person who runs this Piglet ("we") for
+using Piglet. Using Piglet means you accept them, along with the <a href="/app/privacy">Privacy
+Policy</a>. Questions: {{contact}}.</p>
+
+<h2>What Piglet is</h2>
+<p>Piglet is an assistant for shared finances. It reads the bank, card, loan and investment
+accounts you connect through Plaid, and helps the people in your space see spending, budgets
+(piggy banks), bills and subscriptions, and answers questions about them.</p>
+<ul>
+  <li><strong>Read-only.</strong> Piglet can't move money, pay bills, cancel subscriptions or
+    change anything at your bank.</li>
+  <li><strong>Not financial, tax or legal advice.</strong> Piglet's answers, summaries and
+    suggestions are information to help you think, not professional advice. Check anything
+    important with your bank or a qualified professional.</li>
+  <li><strong>It can be wrong.</strong> Answers come from an AI model and from data your banks
+    send through Plaid, which can be late, incomplete or mistaken. Your bank's own records are
+    the official ones.</li>
+</ul>
+
+<h2>Your account and your space</h2>
+<ul>
+  <li>You sign in with your Google account and keep it secure, along with the passkeys you add.</li>
+  <li>Only connect accounts you're allowed to access. What you share with a space can be seen by
+    everyone in it, and accounts you mark private stay yours (the Privacy Policy explains who sees
+    what).</li>
+  <li>Space owners can invite and remove people and delete the space. Leaving or being removed
+    deletes your banks and private data in that space.</li>
+  <li>Don't use Piglet to break the law, to access someone else's accounts without permission, or
+    to interfere with Piglet or other people's use of it.</li>
+</ul>
+
+<h2>Other services</h2>
+<p>Piglet connects to your banks through Plaid, under Plaid's own terms and
+<a href="https://plaid.com/legal/#end-user-privacy-policy" rel="noopener">End User Privacy
+Policy</a>. It also relies on the service providers listed in the Privacy Policy. We aren't
+responsible for those services being unavailable or for the data they provide.</p>
+
+<h2>Availability and changes</h2>
+<p>Piglet is provided as is, and may change, be unavailable at times, or stop. We'll try to give
+notice before shutting it down so you can delete your data. If these terms change, the app will
+ask you to agree to the new version before you continue.</p>
+
+<h2>Ending</h2>
+<p>You can stop using Piglet any time, and delete your account in Settings, which deletes your
+data as the Privacy Policy describes. We may suspend or end access if these terms are broken.</p>
+
+<h2>Liability</h2>
+<p>To the extent the law allows, Piglet is provided without warranties, and we aren't liable for
+indirect or consequential losses, or for decisions made using Piglet's information. Nothing here
+limits rights you have under the law that can't be limited.</p>
+
+<h2>Contact</h2>
+<p>{{contact}}</p>
+</main>
+</body>
+</html>

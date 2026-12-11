@@ -1,0 +1,21 @@
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.env*
+!.env.example
+data/
+*.fernet
+*.sqlite3
+*.sqlite3-*
+infra/config.env
+src/piglet/web_dist/
+web/node_modules/
+
+# Personal notes and setup details (never published)
+private/
+CLAUDE.local.md
+.DS_Store
+
+# Local Claude Code settings
+.claude/settings.local.json

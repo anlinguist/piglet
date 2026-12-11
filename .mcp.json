@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "plaid": {
+      "command": "./scripts/plaid-mcp.sh",
+      "args": []
+    }
+  }
+}

@@ -234,3 +234,75 @@ def test_unknown_item_and_other_codes_are_recorded_but_ignored(world):
 def test_legacy_transaction_codes_queue_a_sync(world, code):
     _, item = _item(world)
     assert handle(world.db, {"webhook_type": "TRANSACTIONS", "webhook_code": code, "item_id": item}).sync
+
+
+def test_made_up_kids_cant_keep_the_real_key_from_being_fetched(signer):
+    """Kids Plaid never gave us share one fetch budget; a kid Plaid did give us is refetched
+    outside it, and a fresh process starts with the keys it was given before."""
+    t = [NOW]
+    stored = {}
+
+    class Store:
+        def load(self):
+            return [(kid, jwk, at) for kid, (jwk, at) in stored.items()]
+
+        def save(self, kid, jwk, at):
+            stored[kid] = (jwk, at)
+
+    def make():
+        v = verifier_for(signer, clock=lambda: t[0])
+        v._store, v._loaded = Store(), False
+        return v
+    v = make()
+    assert v.verify(BODY, signer.sign(BODY, iat=t[0]))
+    assert list(stored) == [signer.kid]
+    attacker = Signer()
+    for i in range(30):
+        attacker.kid = f"forged-{i}"
+        with pytest.raises(WebhookRejected):
+            v.verify(BODY, attacker.sign(BODY, iat=t[0]))
+    assert len(v.fetched) == 10  # the budget, the real kid's first fetch included (it was new then)
+    # Plaid rotates the key behind the same kid while made-up kids keep the budget used up.
+    t[0] += 601
+    attacker.kid = "forged-late"
+    with pytest.raises(WebhookRejected):
+        v.verify(BODY, attacker.sign(BODY, iat=t[0]))
+    rotated = Signer(kid=signer.kid)
+    v.keys[signer.kid] = rotated.jwk()
+    assert v.verify(BODY, rotated.sign(BODY, iat=t[0]))
+    # A restart starts with the stored key: no fetch needed, whatever else is going on.
+    v2 = make()
+    v2.keys[signer.kid] = rotated.jwk()
+    for i in range(10):
+        attacker.kid = f"forged-again-{i}"
+        with pytest.raises(WebhookRejected):
+            v2.verify(BODY, attacker.sign(BODY, iat=t[0]))
+    assert v2.verify(BODY, rotated.sign(BODY, iat=t[0]))
+    assert signer.kid not in v2.fetched
+
+
+def test_failed_kids_are_forgotten_past_a_bound(signer, monkeypatch):
+    from piglet import webhooks
+    monkeypatch.setattr(webhooks, "MAX_CACHED_KIDS", 5)
+    t = [NOW]
+    v = verifier_for(signer, clock=lambda: t[0])
+    v.verify(BODY, signer.sign(BODY, iat=t[0]))
+    attacker = Signer()
+    for i in range(40):
+        t[0] += 7  # under the per-minute budget
+        attacker.kid = f"forged-{i}"
+        with pytest.raises(WebhookRejected):
+            v.verify(BODY, attacker.sign(BODY, iat=t[0]))
+    assert len(v._keys) <= 5 and signer.kid in v._keys
+
+
+def test_webhook_key_store_round_trips(tmp_path, signer):
+    from piglet.db import connect, migrate
+    from piglet.webhooks import WebhookKeyStore
+    path = tmp_path / "p.sqlite3"
+    migrate(connect(path))
+    store = WebhookKeyStore(path)
+    store.save(signer.kid, signer.jwk(), NOW)
+    store.save(signer.kid, signer.jwk(expired_at=NOW + 50), NOW + 1)
+    [(kid, jwk, at)] = store.load()
+    assert (kid, jwk["expired_at"], at) == (signer.kid, NOW + 50, NOW + 1)

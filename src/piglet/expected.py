@@ -105,8 +105,11 @@ def describe(spec: dict[str, Any], currency: str, shared: bool) -> str:
 
 def create(db: sqlite3.Connection, audience: Audience, actor_id: str, spec: dict[str, Any]) -> str:
     require_member(db, audience.space_id, actor_id)
-    n = db.execute("SELECT count(*) FROM expected_money WHERE space_id = ? AND removed_at IS NULL",
-                   (audience.space_id,)).fetchone()[0]
+    # Counted per audience: the space's, and each person's own, so nobody fills a cap with entries
+    # that others can't see to clear (like memories, conversation.py).
+    n = db.execute("SELECT count(*) FROM expected_money WHERE space_id = ? AND removed_at IS NULL "
+                   "AND audience = ? AND audience_user_id IS ?",
+                   (audience.space_id, "shared" if audience.is_shared else "private", audience.user_id)).fetchone()[0]
     if n >= MAX_ACTIVE:
         raise ExpectedError(f"at most {MAX_ACTIVE} at a time; remove some that are done")
     eid = new_id("exp")

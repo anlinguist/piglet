@@ -360,6 +360,53 @@ def test_checking_a_bank_now_always_syncs_and_asks_the_bank_once_an_hour(env):
     assert len(env.provider.refreshed) == 1
 
 
+def test_checking_a_bank_twice_at_once_asks_the_bank_once(env):
+    """The ask is claimed before the bank is called: a second request while the first is still
+    waiting on the bank gets a sync but no ask of its own."""
+    call(env, env.alex.id, "POST", sp(env) + "/plaid/exchange", {"public_token": "p"})
+    env.provider.queue(list(env.provider.items)[-1], SyncBatch(accounts=[acct("chk")]))
+    env.svc.worker.run_pending()
+    conn = env.db.execute("SELECT id FROM connections").fetchone()[0]
+    inner, started = [], []
+    real = env.provider.refresh
+    second = env.client_for(env.alex.id)  # its session is made here, on the test's connection
+
+    async def ask_again():
+        async with second as c:
+            return await c.post(f"{sp(env)}/connections/{conn}/refresh", content="{}",
+                                headers={"content-type": "application/json"})
+
+    def slow_refresh(token):
+        if not started:  # another request arrives while the bank is being asked
+            started.append(True)
+            inner.append(anyio.run(ask_again))  # on this worker thread, which has no event loop
+        return real(token)
+    env.provider.refresh = slow_refresh
+    r = call(env, env.alex.id, "POST", f"{sp(env)}/connections/{conn}/refresh", {})
+    assert r.status_code == 200 and r.json()["asked"] is True
+    assert inner[0].status_code == 200 and inner[0].json()["asked"] is False
+    assert len(env.provider.refreshed) == 1
+
+
+def test_a_refused_ask_frees_the_hour_but_counts_for_the_day(env):
+    from piglet.providers.base import ProviderError
+    call(env, env.alex.id, "POST", sp(env) + "/plaid/exchange", {"public_token": "p"})
+    env.provider.queue(list(env.provider.items)[-1], SyncBatch(accounts=[acct("chk")]))
+    env.svc.worker.run_pending()
+    conn = env.db.execute("SELECT id FROM connections").fetchone()[0]
+    real = env.provider.refresh
+
+    def refuse(token):
+        raise ProviderError("the bank isn't answering")
+    env.provider.refresh = refuse
+    assert call(env, env.alex.id, "POST", f"{sp(env)}/connections/{conn}/refresh", {}).status_code == 502
+    assert env.db.execute("SELECT refreshed_at FROM connections WHERE id = ?", (conn,)).fetchone()[0] is None
+    env.provider.refresh = real
+    r = call(env, env.alex.id, "POST", f"{sp(env)}/connections/{conn}/refresh", {})
+    assert r.json()["asked"] is True
+    assert env.db.execute("SELECT count(*) FROM audit_events WHERE event = 'bank_refreshed'").fetchone()[0] == 2
+
+
 def _state_request(auth, query, sealed):
     from starlette.requests import Request
     headers = [(b"cookie", f"{auth.state_cookie}={sealed}".encode())] if sealed else []
@@ -531,3 +578,22 @@ def test_webhook_verifier_sees_the_exact_bytes_and_nothing_over_the_cap(env):
     assert _post(env, None, "/plaid/webhook", over).status_code == 413
     assert _post(env, None, "/plaid/webhook", _Chunks(raw), declared=MAX_WEBHOOK_BODY + 1).status_code == 413
     assert seen == [raw]
+
+
+def test_a_session_ends_its_lifetime_after_sign_in_however_much_it_is_used(env):
+    """webauth.user_for: using a session doesn't extend it past session_ttl_seconds from sign-in."""
+    from piglet.webauth import LAST_SEEN_WRITE_INTERVAL
+    clock = [1_900_000_000.0]
+    env.svc.auth._clock = lambda: clock[0]
+    ttl = env.s.session_ttl_seconds
+
+    async def go():
+        async with env.client_for(env.alex.id) as c:
+            steps = []
+            for _ in range(4):  # used often, all through its lifetime
+                clock[0] += ttl // 4 - 60
+                steps.append((await c.get("/app/api/me")).status_code)
+            assert steps == [200, 200, 200, 200]
+            clock[0] += 4 * 60 + LAST_SEEN_WRITE_INTERVAL
+            assert (await c.get("/app/api/me")).status_code == 401
+    anyio.run(go)

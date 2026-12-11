@@ -329,6 +329,10 @@ def _delete_member_data(db: sqlite3.Connection, space_id: str, user_id: str) -> 
     # How they viewed and ordered the piggy banks here (piggy_views.py); the budget itself is the space's.
     db.execute("DELETE FROM piggy_bank_views WHERE space_id = ? AND user_id = ?", (space_id, user_id))
     db.execute("DELETE FROM piggy_bank_order WHERE space_id = ? AND user_id = ?", (space_id, user_id))
+    # Invites they sent that nobody has answered end with their membership: whoever stays decides
+    # who joins from now on.
+    db.execute("UPDATE invites SET revoked_at = ? WHERE space_id = ? AND invited_by = ? AND accepted_at IS NULL "
+               "AND declined_at IS NULL AND revoked_at IS NULL", (now(), space_id, user_id))
     db.execute("DELETE FROM memberships WHERE space_id = ? AND user_id = ?", (space_id, user_id))
     db.execute("UPDATE user_profiles SET last_space_id = NULL WHERE user_id = ? AND last_space_id = ?",
                (user_id, space_id))

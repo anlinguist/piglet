@@ -12,6 +12,8 @@ the last ``STEP_UP_SECONDS`` *in this session*; ``require_step_up`` raises
 * **Registration**: the first passkey needs only the Google session. Adding another needs a
   passkey check or a fresh Google sign-in (``FRESH_SIGNIN_SECONDS``), which is also how
   someone who lost their passkey recovers: sign out, sign in again, register a new one.
+  Removing your last passkey signs out your other sessions, so none of them can set up a
+  first one in its place.
 * **App lock**: every data request needs the session to be unlocked (``require_unlocked``).
   A passkey check unlocks it for ``LOCK_SECONDS``, and each request while it's unlocked moves
   that on (the app pings while it's on screen). Opening the app fresh locks the session first
@@ -261,7 +263,9 @@ class Passkeys:
     # ----------------------------------------------------------- manage --
     def remove(self, db: sqlite3.Connection, user_id: str, session: str | None, passkey_id: str) -> None:
         """Needs a check, and ends every check this person has: a removed passkey (say, on a
-        lost phone) mustn't leave any session confirmed."""
+        lost phone) mustn't leave any session confirmed. Removing the last one also signs out
+        every other session: with no passkey left, a session could set up a first one (which
+        needs only the session), so only this session and new Google sign-ins may."""
         self.require_step_up(db, user_id, session, always=True)
         with transaction(db):
             cur = db.execute("DELETE FROM passkeys WHERE id = ? AND user_id = ?", (passkey_id, user_id))
@@ -271,3 +275,5 @@ class Passkeys:
             # Other sessions (say, the lost phone's) lock too; this one stays open.
             db.execute("UPDATE web_sessions SET unlocked_until = NULL WHERE user_id = ? AND token_hash != ?",
                        (user_id, session or ""))
+            if not db.execute("SELECT 1 FROM passkeys WHERE user_id = ? LIMIT 1", (user_id,)).fetchone():
+                db.execute("DELETE FROM web_sessions WHERE user_id = ? AND token_hash != ?", (user_id, session or ""))

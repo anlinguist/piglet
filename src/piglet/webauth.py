@@ -220,15 +220,15 @@ class WebAuth:
             return None
         t = int(self._clock())
         row = db.execute("SELECT * FROM web_sessions WHERE token_hash = ?", (_hash(token),)).fetchone()
-        if row is None or row["expires_at"] <= t:
+        # A session lasts session_ttl_seconds from sign-in, however much it's used.
+        if row is None or row["expires_at"] <= t or row["created_at"] + self.s.session_ttl_seconds <= t:
             return None
         user = get_user(db, row["user_id"])
         if user is None or not may_use_app(db, user, self.s.allowed_emails, self.s.demo_mode):
             return None  # e.g. removed from the access list or their last space: revoked at once
         if t - row["last_seen"] > LAST_SEEN_WRITE_INTERVAL:
             with transaction(db):
-                db.execute("UPDATE web_sessions SET last_seen = ?, expires_at = ? WHERE token_hash = ?",
-                           (t, t + self.s.session_ttl_seconds, row["token_hash"]))
+                db.execute("UPDATE web_sessions SET last_seen = ? WHERE token_hash = ?", (t, row["token_hash"]))
         return row["user_id"]
 
     def session_hash(self, request: Request) -> str | None:

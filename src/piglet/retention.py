@@ -34,6 +34,8 @@ def sweep(db: sqlite3.Connection, at: float) -> dict[str, int]:
         "webhook_events": ("DELETE FROM webhook_events WHERE received_at < ?", (cutoff,)),
         "sync_runs": ("DELETE FROM sync_runs WHERE started_at < ?", (cutoff,)),
         "usage_daily": ("DELETE FROM usage_daily WHERE day < ?", (cutoff_day,)),
+        # Plaid's public webhook keys, once Plaid has said they expired (webhooks.py).
+        "webhook_keys": ("DELETE FROM webhook_keys WHERE expired_at IS NOT NULL AND expired_at < ?", (cutoff,)),
         # Invites never accepted (expired, declined or revoked) hold an outsider's email address.
         "invites": ("DELETE FROM invites WHERE accepted_at IS NULL AND expires_at < ?", (cutoff,)),
         # A proposal is linked to Piglet's reply when the turn finishes (agent._save). One whose

@@ -109,6 +109,7 @@ import contextlib
 import json
 import logging
 import sqlite3
+import threading
 import time
 from pathlib import Path
 from collections.abc import AsyncIterator, Callable
@@ -145,7 +146,7 @@ from .providers.base import BankProvider, ProviderError
 from .scope import Audience, scope_for
 from .sync import LINK_KINDS, AlreadyLinked, missing_products, LinkedAccountHint, disconnect, link_connection
 from .webauth import BodyTooLarge, WebAuth, profile, read_body, resolve_login
-from .webhooks import PlaidWebhookVerifier, WebhookRejected, handle
+from .webhooks import PlaidWebhookVerifier, WebhookKeyStore, WebhookRejected, handle
 from .chat import ChatRunner, Hub
 from .chat_routes import build_chat_routes
 from .classifier import ClassifierBackend
@@ -162,6 +163,8 @@ from .attachments import Store, files_dir
 logger = logging.getLogger(__name__)
 REFRESH_COOLDOWN = 3600   # a bank can be checked once an hour (Plaid bills each refresh)
 REFRESHES_PER_DAY = 10
+INVITE_EMAILS_PER_DAY = 10              # per inviter: invites emailed from Piglet's sender domain
+INVITE_EMAILS_PER_ADDRESS_PER_DAY = 3   # per address invited, whoever invites it
 
 MAX_BODY = 16 * 1024
 MAX_WEBHOOK_BODY = 64 * 1024
@@ -855,26 +858,37 @@ def build_app(svc: Services) -> Starlette:
         worked out from it, like recurring bills and early payments, is redone), and ask the bank
         to look for anything newer, which arrives by webhook as usual. Plaid bills each of those
         asks, so the bank is asked at most once an hour per bank and REFRESHES_PER_DAY per space;
-        the sync always happens. ``asked``: whether the bank was asked this time."""
+        the sync always happens. ``asked``: whether the bank was asked this time. The ask is
+        claimed in one write transaction before the bank is called, so requests at the same time
+        can't each get one; an ask the bank refuses frees the hour but still counts for the day."""
         no_demo(c, "check the demo's banks for new transactions")
         row = _connection(c, linker_only=False)
         visible = {a["connection_id"] for a in queries.accounts(c.db, scope_for(c.db, Audience(c.space_id, c.user_id)))}
         if row["owner_user_id"] != c.user_id and row["id"] not in visible:
             raise ApiError(404, "connection not found")
         t = int(time.time())
-        today = c.db.execute("SELECT count(*) FROM audit_events WHERE space_id = ? AND event = 'bank_refreshed' "
-                             "AND created_at > ?", (c.space_id, t - 86400)).fetchone()[0]
-        asked = not (row["refreshed_at"] and t - row["refreshed_at"] < REFRESH_COOLDOWN) and today < REFRESHES_PER_DAY
+        with transaction(c.db):  # claim the ask first: one writer at a time
+            today = c.db.execute("SELECT count(*) FROM audit_events WHERE space_id = ? AND event = 'bank_refreshed' "
+                                 "AND created_at > ?", (c.space_id, t - 86400)).fetchone()[0]
+            before = c.db.execute("SELECT refreshed_at, refreshed_by FROM connections WHERE id = ?",
+                                  (row["id"],)).fetchone()
+            asked = today < REFRESHES_PER_DAY and c.db.execute(
+                "UPDATE connections SET refreshed_at = ?, refreshed_by = ? WHERE id = ? "
+                "AND (refreshed_at IS NULL OR refreshed_at <= ?)",
+                (t, c.user_id, row["id"], t - REFRESH_COOLDOWN)).rowcount == 1
+            if asked:
+                audit(c.db, c.space_id, c.user_id, "bank_refreshed", connection_id=row["id"])
         if asked:
             try:
                 svc.provider.refresh(svc.box.open(row["credential_enc"]))
             except ProviderError as e:
+                with transaction(c.db):  # the hour is free again; the day's count stays
+                    c.db.execute("UPDATE connections SET refreshed_at = ?, refreshed_by = ? WHERE id = ? "
+                                 "AND refreshed_at = ? AND refreshed_by = ?",
+                                 (before["refreshed_at"], before["refreshed_by"], row["id"], t, c.user_id))
                 raise ApiError(502, str(e)) from None
-            with transaction(c.db):
-                c.db.execute("UPDATE connections SET refreshed_at = ?, refreshed_by = ? WHERE id = ?", (t, c.user_id, row["id"]))
-                audit(c.db, c.space_id, c.user_id, "bank_refreshed", connection_id=row["id"])
         svc.worker.enqueue(row["id"], "refresh")
-        return {"refreshed_at": t if asked else row["refreshed_at"], "asked": asked}
+        return {"refreshed_at": t if asked else before["refreshed_at"], "asked": asked}
 
     def delete_connection(c: Ctx) -> dict[str, Any]:
         no_demo(c, "disconnect the demo's banks")
@@ -902,12 +916,33 @@ def build_app(svc: Services) -> Starlette:
                     c.db.execute(f"UPDATE accounts SET {flag} = ? WHERE id = ?", (int(c.body[flag]), aid))
         return {"ok": True}
 
+    invite_emails: dict[str, list[float]] = {}  # inviter id or "to:" address -> when invites were emailed
+    invite_emails_lock = threading.Lock()       # handlers run in worker threads
+
+    def _invite_email_allowed(inviter_id: str, email: str) -> bool:
+        """Count an invite email against the inviter's and the address's daily limits; False (and
+        nothing counted) when either is used up."""
+        t = time.monotonic()
+        keys = ((inviter_id, INVITE_EMAILS_PER_DAY), ("to:" + email, INVITE_EMAILS_PER_ADDRESS_PER_DAY))
+        with invite_emails_lock:
+            for key, _ in keys:
+                invite_emails[key] = [x for x in invite_emails.get(key, ()) if t - x < 86400]
+                if not invite_emails[key]:
+                    del invite_emails[key]
+            if any(len(invite_emails.get(key, ())) >= limit for key, limit in keys):
+                return False
+            for key, _ in keys:
+                invite_emails.setdefault(key, []).append(t)
+            return True
+
     def create_invite(c: Ctx) -> dict[str, Any]:
         no_demo(c, "invite people")
         email = c.body.get("email")
         if not isinstance(email, str) or len(email) > 254:
             raise ValueError("email is required")
         step_up(c)
+        if svc.mailer is not None and not _invite_email_allowed(c.user_id, email.strip().lower()):
+            raise ApiError(429, "that's enough invites for today; try again tomorrow")
         iid = invite(c.db, c.space_id, c.user_id, email)
         return {"invite_id": iid, "emailed": _email_invite(c, iid)}
 
@@ -1160,7 +1195,7 @@ def make_services(s: Settings) -> Services:
     return Services(
         settings=s, provider=provider, box=box, auth=WebAuth(s, google_secret),
         worker=SyncWorker(s.db_path, provider, box, poll_interval_hours=s.poll_interval_hours),
-        verifier=PlaidWebhookVerifier(fetch_key) if fetch_key else None,
+        verifier=PlaidWebhookVerifier(fetch_key, store=WebhookKeyStore(s.db_path)) if fetch_key else None,
         hub=hub, runner=runner, classifier=classifier, demo_classifier=demo_classifier, push=push, mailer=mailer, messages=messages,
         proactive=Proactive(s.db_path, hub, push=push, agent=runner.agent if runner else None)
         if s.proactive_enabled else None,
